@@ -3,7 +3,7 @@
   const COLD_CACHE_MIN_TOKENS = 120_000;
   const SMART_POLL_MS = 1500;
   const COMPACT_RESET_MS = 2500;
-  const RING_RADIUS = 11.5;
+  const RING_RADIUS = 6.2;
   const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
   const sharedUi = globalThis.__ContextMonitorUiUtils || {};
@@ -53,23 +53,24 @@
 
   function shortGroupTag(label) {
     const s = String(label || '').trim();
-    if (!s) return '';
+    if (!s) return 'Account';
     const low = s.toLowerCase();
-    if (low.includes('claude') && (low.includes('gpt') || low.includes('openai'))) return 'Claude/GPT';
-    if (low.includes('gemini')) return 'Gemini';
-    if (low.includes('claude')) return 'Claude';
-    if (low.includes('openai') || low.includes('gpt')) return 'OpenAI';
-    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+    if (low.includes('claude') && (low.includes('gpt') || low.includes('openai'))) {
+      return 'Claude & GPT';
+    }
+    if (low.includes('gemini')) return 'Gemini Models';
+    if (low.includes('claude')) return 'Claude Models';
+    if (low.includes('openai') || low.includes('gpt')) return 'OpenAI Models';
+    return s;
   }
 
   function shortWindowLabel(bucket) {
     const kind = bucket?.windowKind || '';
-    if (kind === '5h') return '5h';
-    if (kind === 'weekly') return 'Wk';
-    if (kind === 'daily') return '24h';
-    if (kind === 'monthly') return 'Mo';
-    const lbl = String(bucket?.windowLabel || 'Quota').trim();
-    return lbl.length > 8 ? `${lbl.slice(0, 7)}…` : lbl;
+    if (kind === '5h') return '5h limit';
+    if (kind === 'weekly') return 'Weekly limit';
+    if (kind === 'daily') return 'Daily limit';
+    if (kind === 'monthly') return 'Monthly limit';
+    return String(bucket?.windowLabel || 'Quota').trim();
   }
 
   function quotaBarTier(remainingPct) {
@@ -193,13 +194,8 @@
       for (const g of groups) {
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         if (buckets.length === 0) continue;
-        htmlParts.push('<div class="quota-ring-group">');
-        if (groups.length > 1) {
-          const tag = shortGroupTag(g.label);
-          if (tag) {
-            htmlParts.push(`<span class="quota-ring-group-tag">${esc(tag)}</span>`);
-          }
-        }
+        htmlParts.push('<div class="quota-col">');
+        htmlParts.push(`<div class="quota-col-title">${esc(shortGroupTag(g.label))}</div>`);
         for (const b of buckets) {
           const rem = typeof b.remainingPct === 'number' ? b.remainingPct : null;
           const used = typeof b.usedPct === 'number' ? b.usedPct : null;
@@ -211,30 +207,35 @@
                 : 0;
           const tier = quotaBarTier(rem !== null ? rem : used !== null ? 100 - used : null);
           const dashOffset = (RING_CIRC * (1 - pctNum / 100)).toFixed(2);
-          const valLabel = rem !== null || used !== null ? `${Math.round(pctNum)}%` : '—';
-          const shortWin = shortWindowLabel(b);
-          const shortReset = fmtShortReset(b.resetMs, nowMs);
+          const pctText =
+            rem !== null
+              ? `${Math.round(rem)}% left`
+              : used !== null
+                ? `${Math.round(100 - used)}% left`
+                : '—';
+          const winLabel = shortWindowLabel(b);
           const fullReset = fmtResetCountdown(b.resetMs, nowMs);
+          const resetCopy = fullReset ? fullReset.replace(/^resets/, 'Resets') : '';
           const tooltip = [
-            `${g.label || 'Account'} · ${b.windowLabel || 'Window'}`,
-            rem !== null ? `${Math.round(rem)}% left` : used !== null ? `${Math.round(used)}% used` : 'Status unavailable',
-            fullReset || null,
+            `${g.label || 'Account'} · ${winLabel}`,
+            pctText,
+            resetCopy || null,
           ]
             .filter(Boolean)
             .join(' · ');
 
           htmlParts.push(
-            `<div class="quota-ring-item" title="${esc(tooltip)}">`,
-            '<div class="quota-ring-wrap">',
-            '<svg class="quota-ring-svg" viewBox="0 0 30 30" aria-hidden="true">',
-            `<circle class="quota-ring-track" cx="15" cy="15" r="${RING_RADIUS}"/>`,
-            `<circle class="quota-ring-arc ${tier}" cx="15" cy="15" r="${RING_RADIUS}" stroke-dasharray="${circStr}" stroke-dashoffset="${dashOffset}"/>`,
-            '</svg>',
-            `<span class="quota-ring-val">${esc(valLabel)}</span>`,
+            `<div class="quota-item" title="${esc(tooltip)}">`,
+            '<div class="quota-item-left">',
+            `<span class="quota-item-label">${esc(winLabel)}</span>`,
+            resetCopy ? `<span class="quota-item-reset">${esc(resetCopy)}</span>` : '',
             '</div>',
-            '<div class="quota-ring-meta">',
-            `<span class="quota-ring-label">${esc(shortWin)}</span>`,
-            shortReset ? `<span class="quota-ring-reset mono">${esc(shortReset)}</span>` : '',
+            '<div class="quota-item-right">',
+            `<span class="quota-item-pct ${tier} mono">${esc(pctText)}</span>`,
+            '<svg class="quota-ring-svg" viewBox="0 0 16 16" aria-hidden="true">',
+            `<circle class="quota-ring-track" cx="8" cy="8" r="${RING_RADIUS}"/>`,
+            `<circle class="quota-ring-arc ${tier}" cx="8" cy="8" r="${RING_RADIUS}" stroke-dasharray="${circStr}" stroke-dashoffset="${dashOffset}"/>`,
+            '</svg>',
             '</div>',
             '</div>'
           );
