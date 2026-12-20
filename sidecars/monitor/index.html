@@ -15,6 +15,17 @@
           <h1 id="conv-title" class="conv-title">Current Conversation</h1>
           <div class="header-pills">
             <button
+              id="budget-pill"
+              class="budget-pill hidden"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="budget-popover"
+            >
+              <span class="budget-dot" aria-hidden="true"></span>
+              <span id="budget-pill-text">300k warn</span>
+            </button>
+            <button
               id="update-pill"
               class="update-pill hidden"
               type="button"
@@ -189,7 +200,7 @@
 
     <footer class="cm-footer muted small">
       <span id="plugin-version">Context Monitor</span>
-      <span>Transcripts stay local · <a href="https://github.com/RazvanBugoi/antigravity-context-monitor/releases/latest" target="_blank" rel="noopener noreferrer">Releases ↗</a></span>
+      <span>Transcripts stay local · <a href="https://github.com/psychopatz/antigravity-context-monitor/releases/latest" target="_blank" rel="noopener noreferrer">Releases ↗</a></span>
     </footer>
   </main>
 
@@ -200,9 +211,16 @@
     role="dialog"
     aria-labelledby="update-popover-title"
   ></section>
+  <section
+    id="budget-popover"
+    class="update-popover budget-popover hidden"
+    role="dialog"
+    aria-labelledby="budget-popover-title"
+  ></section>
 
   <script src="/ui-utils.js?v={{VERSION}}"></script>
   <script src="/updater-ui.js?v={{VERSION}}"></script>
+  <script src="/budget-ui.js?v={{VERSION}}"></script>
   <script src="/heads-up.js?v={{VERSION}}"></script>
   <script src="/change-note.js?v={{VERSION}}"></script>
   <script src="/chart-guides.js?v={{VERSION}}"></script>

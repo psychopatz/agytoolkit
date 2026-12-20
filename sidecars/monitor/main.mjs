@@ -42,6 +42,9 @@ for (const route of Object.keys(STATIC_ROUTES)) {
 }
 
 app.api('/api/context', (data) => service.handleContext(data), 'GET');
+app.api('/api/budget', () => service.handleBudgetGet(), 'GET');
+app.api('/api/budget', (data) => service.handleBudgetUpdate(data), 'POST');
+app.api('/api/budget/test-alert', (data) => service.handleBudgetTestAlert(data), 'POST');
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');

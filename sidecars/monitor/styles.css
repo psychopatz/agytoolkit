@@ -272,6 +272,139 @@ body {
   animation: none;
 }
 
+.budget-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--cm-border-subtle);
+  background: var(--cm-surface-card);
+  color: var(--cm-ink-secondary);
+  font-family: var(--cm-font);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.budget-pill:hover {
+  border-color: var(--cm-accent-primary);
+  color: var(--cm-ink-primary);
+}
+
+.budget-pill:focus-visible {
+  outline: 2px solid var(--cm-focus-ring);
+  outline-offset: 1px;
+}
+
+.budget-pill .budget-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--cm-status-ok);
+  flex-shrink: 0;
+}
+
+.budget-pill.is-warn {
+  border-color: var(--cm-guide-heavy-border);
+  background: var(--cm-guide-heavy-bg);
+  color: var(--cm-guide-heavy-text);
+}
+
+.budget-pill.is-warn .budget-dot {
+  background: var(--cm-guide-heavy);
+}
+
+.budget-pill.is-cap {
+  border-color: var(--cm-status-error-border);
+  background: var(--cm-status-error-bg);
+  color: var(--cm-status-error-text);
+}
+
+.budget-pill.is-cap .budget-dot {
+  background: var(--cm-status-error);
+}
+
+.budget-pill.is-off {
+  opacity: 0.65;
+}
+
+.budget-pill.is-off .budget-dot {
+  background: var(--cm-ink-muted);
+}
+
+.budget-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.budget-row-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--cm-ink-secondary);
+}
+
+.budget-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.budget-chip {
+  appearance: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cm-border-subtle);
+  background: transparent;
+  color: var(--cm-ink-secondary);
+  font-family: var(--cm-mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.budget-chip:hover {
+  border-color: var(--cm-accent-primary);
+  color: var(--cm-ink-primary);
+}
+
+.budget-chip.is-active {
+  border-color: var(--cm-accent-primary);
+  background: var(--cm-accent-primary-tint);
+  color: var(--cm-accent-primary);
+  font-weight: 600;
+}
+
+.budget-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.budget-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--cm-ink-primary);
+  cursor: pointer;
+}
+
+.budget-pop-note {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--cm-ink-muted);
+}
+
 .live-pill {
   display: inline-flex;
   align-items: center;

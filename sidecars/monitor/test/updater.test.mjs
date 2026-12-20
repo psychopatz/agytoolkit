@@ -202,7 +202,7 @@ function makeReleaseJson(version, opts = {}) {
     tag_name: tag,
     draft: Boolean(opts.draft),
     prerelease: Boolean(opts.prerelease),
-    html_url: opts.htmlUrl ?? `https://github.com/RazvanBugoi/antigravity-context-monitor/releases/tag/${tag}`,
+    html_url: opts.htmlUrl ?? `https://github.com/psychopatz/antigravity-context-monitor/releases/tag/${tag}`,
     body: opts.body ?? `## What's Changed\n- Added calm updater\n- Improved reliability\n`,
     assets,
   };
@@ -258,7 +258,7 @@ test('semver parsing, comparison, URL validation, and path allowlist enforce str
     true
   );
   assert.equal(
-    isAllowedReleaseAssetUrl('http://github.com/RazvanBugoi/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip'),
+    isAllowedReleaseAssetUrl('http://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip'),
     false
   );
   assert.equal(
@@ -266,8 +266,8 @@ test('semver parsing, comparison, URL validation, and path allowlist enforce str
     false
   );
   assert.equal(
-    sanitizeReleaseUrl('https://github.com/RazvanBugoi/antigravity-context-monitor/releases/tag/v1.4.0'),
-    'https://github.com/RazvanBugoi/antigravity-context-monitor/releases/tag/v1.4.0'
+    sanitizeReleaseUrl('https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0'),
+    'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0'
   );
   assert.equal(sanitizeReleaseUrl('https://evil.example/releases/tag/v1.4.0'), RELEASES_PAGE_URL);
 

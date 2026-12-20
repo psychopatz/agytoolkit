@@ -22,7 +22,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, posix as posixPath, resolve, sep, win32 as win32Path } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 
-export const REPO_OWNER = 'RazvanBugoi';
+export const REPO_OWNER = 'psychopatz';
 export const REPO_NAME = 'antigravity-context-monitor';
 export const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;

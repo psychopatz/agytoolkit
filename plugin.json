@@ -5,9 +5,9 @@
   "version": "1.4.0",
   "logo": "assets/logo.svg",
   "author": {
-    "name": "Razvan Bugoi",
-    "url": "https://github.com/RazvanBugoi"
+    "name": "psychopatz (fork of Razvan Bugoi)",
+    "url": "https://github.com/psychopatz"
   },
-  "homepage": "https://github.com/RazvanBugoi/antigravity-context-monitor",
-  "repository": "https://github.com/RazvanBugoi/antigravity-context-monitor"
+  "homepage": "https://github.com/psychopatz/antigravity-context-monitor",
+  "repository": "https://github.com/psychopatz/antigravity-context-monitor"
 }

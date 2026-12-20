@@ -85,6 +85,10 @@
       'updaterUi' in env
         ? env.updaterUi
         : win.__ContextMonitorUpdater ?? globalThis.__ContextMonitorUpdater ?? null;
+    const budgetMod =
+      'budgetUi' in env
+        ? env.budgetUi
+        : win.__ContextMonitorBudgetUi ?? globalThis.__ContextMonitorBudgetUi ?? null;
 
     const $ = (id) => doc.getElementById(id);
     const params = new SearchParams(loc?.search || '');
@@ -132,7 +136,10 @@
           getFetch: () => (win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn),
           setTimeout: setT,
           clearTimeout: clearT,
-          onOpen: hideTooltip,
+          onOpen: () => {
+            hideTooltip();
+            budgetUi?.close?.(false);
+          },
           onTriggerPoll: () => {
             if (destroyed) return;
             if (pollInFlight) {
@@ -142,6 +149,27 @@
             poll();
           },
           onReload: env.onReload,
+        })
+      : null;
+
+    const budgetUi = budgetMod?.createBudgetUi
+      ? budgetMod.createBudgetUi({
+          window: win,
+          document: doc,
+          getFetch: () => (win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn),
+          onOpen: () => {
+            hideTooltip();
+            updaterUi?.close?.(false);
+          },
+          onTriggerPoll: () => {
+            if (destroyed) return;
+            etag = '';
+            if (pollInFlight) {
+              repollQueued = true;
+              return;
+            }
+            poll();
+          },
         })
       : null;
 
@@ -420,7 +448,7 @@
       }
 
       const target = eventEl?.closest?.('[data-tt]');
-      if (!target || updaterUi?.isOpen?.()) {
+      if (!target || updaterUi?.isOpen?.() || budgetUi?.isOpen?.()) {
         if (activeTip?.trigger === 'pointer') hideTooltip();
         return;
       }
@@ -461,7 +489,7 @@
 
     function onFocusIn(e) {
       if (restoringFocus) return;
-      if (updaterUi?.isOpen?.()) return;
+      if (updaterUi?.isOpen?.() || budgetUi?.isOpen?.()) return;
       const eventEl = toElement(e.target);
       const target = eventEl?.closest?.('[data-tt]');
       if (!target) return;
@@ -482,6 +510,10 @@
 
     function onKeyDown(e) {
       if (e.key === 'Escape') {
+        if (budgetUi?.isOpen?.()) {
+          budgetUi.close(true);
+          return;
+        }
         if (updaterUi?.isOpen?.()) {
           updaterUi.close(true);
           return;
@@ -996,6 +1028,7 @@
         $('plugin-version').textContent = `Context Monitor v${snap.pluginVersion}`;
       }
       updaterUi?.sync?.(snap.update ?? null, snap.pluginVersion || '');
+      budgetUi?.sync?.(snap.budget ?? null);
 
       const convId = snap.conversationId || getConvId();
       $('conv-title').textContent = snap.title || 'Current Conversation';
@@ -1260,9 +1293,11 @@
       if (isHidden()) {
         hideTooltip();
         updaterUi?.close?.(false);
+        budgetUi?.close?.(false);
         return;
       }
       updaterUi?.reposition?.();
+      budgetUi?.reposition?.();
       const resolved = resolveVisibleTipTarget();
       if (resolved) {
         const pos = activeTip.trigger === 'pointer' ? activeTip.pos : null;
@@ -1273,6 +1308,7 @@
     function onScroll() {
       hideTooltip();
       updaterUi?.reposition?.();
+      budgetUi?.reposition?.();
     }
 
     function onResize() {
@@ -1341,6 +1377,7 @@
       win.removeEventListener('focus', wakeIfVisible);
       win.removeEventListener('resize', onResize);
       updaterUi?.destroy?.();
+      budgetUi?.destroy?.();
       hideTooltip();
     }
 

@@ -19,6 +19,14 @@ import {
 } from './parser.mjs';
 import { createCompactionLearner } from './compaction-learner.mjs';
 import { createDisabledUpdateSnapshot, createUpdater } from './updater.mjs';
+import {
+  evaluateBudgetState,
+  fmtCompactTokens,
+  getBudgetSignature,
+  loadBudgetConfig,
+  saveBudgetConfig,
+  sendNativeAlert,
+} from './budget-guard.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export { ID_RE };
@@ -32,6 +40,7 @@ export const STATIC_ROUTES = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/ui-utils.js': ['ui-utils.js', 'application/javascript; charset=utf-8'],
   '/updater-ui.js': ['updater-ui.js', 'application/javascript; charset=utf-8'],
+  '/budget-ui.js': ['budget-ui.js', 'application/javascript; charset=utf-8'],
   '/heads-up.js': ['heads-up.js', 'application/javascript; charset=utf-8'],
   '/change-note.js': ['change-note.js', 'application/javascript; charset=utf-8'],
   '/chart-guides.js': ['chart-guides.js', 'application/javascript; charset=utf-8'],
@@ -291,6 +300,20 @@ export function createMonitorService(options = {}) {
   const getUpdateSnapshot = () => (updater ? updater.getSnapshot() : null);
   const getUpdateSig = () => (updater ? updater.getSignature() : 'none');
 
+  const budgetOpts = {
+    configPath: options.budgetConfigPath,
+    homeDir: options.homeDir,
+    platform: options.platform,
+  };
+  const getBudgetConfig = () => loadBudgetConfig(budgetOpts);
+  const buildBudgetPayload = (tokens = 0) => {
+    const config = getBudgetConfig();
+    return {
+      config,
+      ...evaluateBudgetState(tokens, config),
+    };
+  };
+
   function handlePage() {
     const html = readFileSync(join(baseDir, 'index.html'), 'utf-8').replaceAll(
       '{{VERSION}}',
@@ -316,6 +339,9 @@ export function createMonitorService(options = {}) {
   function handleContext(data = {}) {
     const update = getUpdateSnapshot();
     const updateSig = getUpdateSig();
+    const budgetConfig = getBudgetConfig();
+    const budgetSig = getBudgetSignature(budgetConfig);
+    const emptyBudget = { config: budgetConfig, ...evaluateBudgetState(0, budgetConfig) };
     const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
     if (!convId || !ID_RE.test(convId)) {
       return {
@@ -324,6 +350,7 @@ export function createMonitorService(options = {}) {
         hasData: false,
         reason: 'no_conversation',
         compactionGuide: null,
+        budget: emptyBudget,
         update,
       };
     }
@@ -342,12 +369,13 @@ export function createMonitorService(options = {}) {
         errorCode: located.errorCode || 'EIO',
         errorMessage: located.errorMessage || 'Unable to read conversation log',
         compactionGuide: null,
+        budget: emptyBudget,
         update,
       };
     }
 
     if (located.status === 'missing' || !located.path) {
-      const etag = `${pluginVersion}|${convId}|empty|${title}|${updateSig}`;
+      const etag = `${pluginVersion}|${convId}|empty|${title}|${updateSig}|${budgetSig}`;
       if (data?.etag && data.etag === etag) return { unchanged: true, etag };
       return {
         conversationId: convId,
@@ -356,6 +384,7 @@ export function createMonitorService(options = {}) {
         hasData: false,
         reason: 'waiting_for_transcript',
         compactionGuide: null,
+        budget: emptyBudget,
         update,
         etag,
       };
@@ -363,7 +392,7 @@ export function createMonitorService(options = {}) {
 
     const snap = parseTranscriptIncremental(located.path, parseCache);
     if (snap === null) {
-      const etag = `${pluginVersion}|${convId}|empty|${title}|${updateSig}`;
+      const etag = `${pluginVersion}|${convId}|empty|${title}|${updateSig}|${budgetSig}`;
       if (data?.etag && data.etag === etag) return { unchanged: true, etag };
       return {
         conversationId: convId,
@@ -372,6 +401,7 @@ export function createMonitorService(options = {}) {
         hasData: false,
         reason: 'waiting_for_transcript',
         compactionGuide: null,
+        budget: emptyBudget,
         update,
         etag,
       };
@@ -387,6 +417,7 @@ export function createMonitorService(options = {}) {
         errorCode: snap.errorCode || 'EIO',
         errorMessage: snap.errorMessage || 'Unable to read conversation log',
         compactionGuide: null,
+        budget: emptyBudget,
         update,
       };
     }
@@ -446,7 +477,8 @@ export function createMonitorService(options = {}) {
       ? `${compactionGuide.scanState}:${compactionGuide.observedCompactTokens ?? 'none'}:${compactionGuide.sampleCount}:${compactionGuide.heavyAt}:${compactionGuide.heavyBasis}`
       : 'none';
 
-    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}`;
+    const budget = buildBudgetPayload(publicSnap.hasData ? publicSnap.currentContext : 0);
+    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}`;
     if (data?.etag && data.etag === etag) {
       return { unchanged: true, etag };
     }
@@ -458,9 +490,46 @@ export function createMonitorService(options = {}) {
       etag,
       subagents: sub.summary,
       compactionGuide,
+      budget,
       update,
       ...publicSnap,
       ...(publicSnap.hasData ? {} : { reason: 'waiting_for_first_turn' }),
+    };
+  }
+
+  function handleBudgetGet() {
+    return {
+      ok: true,
+      config: getBudgetConfig(),
+    };
+  }
+
+  function handleBudgetUpdate(data = {}) {
+    const config = saveBudgetConfig(data, budgetOpts);
+    return {
+      ok: true,
+      config,
+    };
+  }
+
+  function handleBudgetTestAlert(data = {}) {
+    const config = getBudgetConfig();
+    const level = data?.level === 'cap' ? 'cap' : 'warn';
+    const capFmt = fmtCompactTokens(config.capTokens);
+    const warnFmt = fmtCompactTokens(config.warnTokens);
+    const title =
+      level === 'cap'
+        ? `Context Monitor Test (${capFmt} target reached)`
+        : `Context Monitor Test (nearing ${capFmt} target)`;
+    const body = `Warning-only alerts active: early toast at ${warnFmt}, target alert at ${capFmt}. Prompts are never blocked.`;
+    const dispatched =
+      typeof options.sendNativeAlertFn === 'function'
+        ? options.sendNativeAlertFn({ level, title, body, config })
+        : sendNativeAlert({ level, title, body, config, platform: options.platform });
+    return {
+      ok: Boolean(dispatched?.toast || dispatched?.sound),
+      dispatched,
+      config,
     };
   }
 
@@ -500,6 +569,9 @@ export function createMonitorService(options = {}) {
     handlePage,
     handleStatic,
     handleContext,
+    handleBudgetGet,
+    handleBudgetUpdate,
+    handleBudgetTestAlert,
     handleUpdateStatus,
     handleUpdateApply,
     handleUpdateDismiss,

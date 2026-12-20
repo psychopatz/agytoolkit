@@ -1,7 +1,7 @@
 (() => {
   const RESTART_TIMEOUT_MS = 8000;
   const COPY_RESET_MS = 1500;
-  const RELEASES_PREFIX = 'https://github.com/RazvanBugoi/antigravity-context-monitor/releases';
+  const RELEASES_PREFIX = 'https://github.com/psychopatz/antigravity-context-monitor/releases';
 
   const sharedUi = globalThis.__ContextMonitorUiUtils || {};
   const esc =

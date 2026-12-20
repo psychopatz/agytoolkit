@@ -1,0 +1,19 @@
+{
+  "context-monitor-budget-guard": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/context-cap-guard.mjs",
+        "timeout": 5
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/context-cap-guard.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

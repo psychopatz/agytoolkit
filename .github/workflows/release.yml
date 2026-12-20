@@ -68,9 +68,12 @@ jobs:
           STAGE=$(mktemp -d)
           PKG="$STAGE/context-monitor"
           mkdir -p "$PKG/sidecars/monitor"
-          cp plugin.json README.md LICENSE "$PKG/"
+          cp plugin.json hooks.json README.md LICENSE "$PKG/"
           cp -R assets "$PKG/assets"
+          cp -R hooks "$PKG/hooks"
           cp sidecars/monitor/app.js \
+             sidecars/monitor/budget-guard.mjs \
+             sidecars/monitor/budget-ui.js \
              sidecars/monitor/calm-summary.js \
              sidecars/monitor/change-note.js \
              sidecars/monitor/chart-guides.js \

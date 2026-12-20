@@ -821,18 +821,18 @@ test('integration: end-to-end release updater via service -> app UI (UPD-01, UPD
                 tag_name: 'v1.4.0',
                 draft: false,
                 prerelease: false,
-                html_url: 'https://github.com/RazvanBugoi/antigravity-context-monitor/releases/tag/v1.4.0',
+                html_url: 'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0',
                 body: '- Verified one-click update',
                 assets: [
                   {
                     name: 'context-monitor.zip',
                     browser_download_url:
-                      'https://github.com/RazvanBugoi/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip',
+                      'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip',
                   },
                   {
                     name: 'context-monitor.zip.sha256',
                     browser_download_url:
-                      'https://github.com/RazvanBugoi/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip.sha256',
+                      'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip.sha256',
                   },
                 ],
               };
