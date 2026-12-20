@@ -15,6 +15,17 @@
           <h1 id="conv-title" class="conv-title">Current Conversation</h1>
           <div class="header-pills">
             <button
+              id="handoff-pill"
+              class="handoff-pill hidden"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="handoff-popover"
+              title="Handoff to a fresh chat (Instant 0-token or Smart LLM)"
+            >
+              <span>Handoff</span>
+            </button>
+            <button
               id="budget-pill"
               class="budget-pill hidden"
               type="button"
@@ -44,6 +55,7 @@
         </div>
         <div class="meta-row">
           <span id="model-badge" class="badge">—</span>
+          <span id="git-drift-pill" class="git-drift-pill mono hidden"></span>
           <button
             id="conv-id"
             class="conv-id-btn mono muted"
@@ -73,6 +85,14 @@
           <span id="heads-up-heading">Getting close to auto-compact</span>
         </div>
         <p id="heads-up-copy" class="heads-up-body"></p>
+      </section>
+
+      <!-- 25-Min Cold-Cache Handoff Nudge -->
+      <section id="cold-cache-banner" class="cold-cache-banner hidden" role="status">
+        <div class="cold-cache-row">
+          <span id="cold-cache-copy" class="cold-cache-copy"></span>
+          <button id="cold-cache-handoff-btn" class="cold-cache-btn" type="button">Instant Handoff (0 tok)</button>
+        </div>
       </section>
 
       <!-- Unified Calm Summary Card -->
@@ -120,6 +140,15 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- Live 5-Hour & Weekly Quota Card -->
+      <section id="quota-card" class="card quota-card hidden">
+        <div class="card-head">
+          <span class="plain-label">Account quota</span>
+          <button id="quota-refresh-btn" class="steps-toggle-btn" type="button">Refresh</button>
+        </div>
+        <div id="quota-body" class="quota-body"></div>
       </section>
 
       <!-- Conditional "Why it changed" Note -->
@@ -217,10 +246,17 @@
     role="dialog"
     aria-labelledby="budget-popover-title"
   ></section>
+  <section
+    id="handoff-popover"
+    class="update-popover handoff-popover hidden"
+    role="dialog"
+    aria-labelledby="handoff-popover-title"
+  ></section>
 
   <script src="/ui-utils.js?v={{VERSION}}"></script>
   <script src="/updater-ui.js?v={{VERSION}}"></script>
   <script src="/budget-ui.js?v={{VERSION}}"></script>
+  <script src="/cockpit-ui.js?v={{VERSION}}"></script>
   <script src="/heads-up.js?v={{VERSION}}"></script>
   <script src="/change-note.js?v={{VERSION}}"></script>
   <script src="/chart-guides.js?v={{VERSION}}"></script>

@@ -77,9 +77,13 @@ jobs:
              sidecars/monitor/calm-summary.js \
              sidecars/monitor/change-note.js \
              sidecars/monitor/chart-guides.js \
+             sidecars/monitor/cockpit-ui.js \
              sidecars/monitor/compaction-learner.mjs \
+             sidecars/monitor/git-drift.mjs \
+             sidecars/monitor/handoff.mjs \
              sidecars/monitor/heads-up.js \
              sidecars/monitor/index.html \
+             sidecars/monitor/ls-rpc.mjs \
              sidecars/monitor/main.mjs \
              sidecars/monitor/package.json \
              sidecars/monitor/parser.mjs \

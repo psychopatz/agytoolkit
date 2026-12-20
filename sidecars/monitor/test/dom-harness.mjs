@@ -9,6 +9,7 @@ const INDEX_HTML_PATH = join(MONITOR_DIR, 'index.html');
 const UI_UTILS_JS_PATH = join(MONITOR_DIR, 'ui-utils.js');
 const UPDATER_UI_JS_PATH = join(MONITOR_DIR, 'updater-ui.js');
 const BUDGET_UI_JS_PATH = join(MONITOR_DIR, 'budget-ui.js');
+const COCKPIT_UI_JS_PATH = join(MONITOR_DIR, 'cockpit-ui.js');
 const HEADS_UP_JS_PATH = join(MONITOR_DIR, 'heads-up.js');
 const CHANGE_NOTE_JS_PATH = join(MONITOR_DIR, 'change-note.js');
 const CHART_GUIDES_JS_PATH = join(MONITOR_DIR, 'chart-guides.js');
@@ -1365,6 +1366,7 @@ export function loadMonitorAppModule({ window, document, disableAutoBoot = true,
   const utilsCode = readFileSync(UI_UTILS_JS_PATH, 'utf8');
   const updaterUiCode = readFileSync(UPDATER_UI_JS_PATH, 'utf8');
   const budgetUiCode = readFileSync(BUDGET_UI_JS_PATH, 'utf8');
+  const cockpitUiCode = readFileSync(COCKPIT_UI_JS_PATH, 'utf8');
   const headsUpCode = readFileSync(HEADS_UP_JS_PATH, 'utf8');
   const changeNoteCode = readFileSync(CHANGE_NOTE_JS_PATH, 'utf8');
   const guidesCode = readFileSync(CHART_GUIDES_JS_PATH, 'utf8');
@@ -1391,6 +1393,7 @@ export function loadMonitorAppModule({ window, document, disableAutoBoot = true,
   vm.runInContext(utilsCode, ctx, { filename: UI_UTILS_JS_PATH });
   vm.runInContext(updaterUiCode, ctx, { filename: UPDATER_UI_JS_PATH });
   vm.runInContext(budgetUiCode, ctx, { filename: BUDGET_UI_JS_PATH });
+  vm.runInContext(cockpitUiCode, ctx, { filename: COCKPIT_UI_JS_PATH });
   vm.runInContext(headsUpCode, ctx, { filename: HEADS_UP_JS_PATH });
   vm.runInContext(changeNoteCode, ctx, { filename: CHANGE_NOTE_JS_PATH });
   vm.runInContext(guidesCode, ctx, { filename: CHART_GUIDES_JS_PATH });

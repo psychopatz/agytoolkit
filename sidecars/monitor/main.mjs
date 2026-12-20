@@ -16,6 +16,7 @@ const app = new SidecarApp();
 const service = createMonitorService({
   baseDir: __dirname,
   getDefaultConversationId: () => app.config?.conversationId,
+  getDefaultProjectId: () => app.config?.projectId,
   enableUpdateCheck: process.env.CONTEXT_MONITOR_DISABLE_UPDATE_CHECK !== '1',
 });
 
@@ -45,6 +46,14 @@ app.api('/api/context', (data) => service.handleContext(data), 'GET');
 app.api('/api/budget', () => service.handleBudgetGet(), 'GET');
 app.api('/api/budget', (data) => service.handleBudgetUpdate(data), 'POST');
 app.api('/api/budget/test-alert', (data) => service.handleBudgetTestAlert(data), 'POST');
+app.api('/api/quota', () => service.handleQuotaGet(), 'GET');
+app.api('/api/quota/refresh', () => service.handleQuotaRefresh(), 'POST');
+app.api('/api/models', () => service.handleModelsGet(), 'GET');
+app.api('/api/handoff/local', (data) => service.handleHandoffLocal(data), 'POST');
+app.api('/api/handoff/smart', (data) => service.handleHandoffSmart(data), 'POST');
+app.api('/api/handoff/status', (data) => service.handleHandoffStatus(data), 'GET');
+app.api('/api/handoff/cancel', (data) => service.handleHandoffCancel(data), 'POST');
+app.api('/api/handoff/launch', (data) => service.handleHandoffLaunch(data), 'POST');
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');

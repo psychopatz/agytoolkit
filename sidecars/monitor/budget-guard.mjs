@@ -45,13 +45,16 @@ export const DEFAULT_BUDGET_CONFIG = Object.freeze({
   warnRatio: 0.8,
   desktopToast: true,
   soundEffects: true,
+  quotaAlerts: true,
+  quotaWarnRemainingPct: 25,
+  quotaCriticalRemainingPct: 10,
   warnSound: DEFAULT_LINUX_WARN_SOUND,
   capSound: DEFAULT_LINUX_CAP_SOUND,
 });
 
 const TAIL_READ_BYTES = 128 * 1024;
 const OVER_TARGET_STEP_TOKENS = 100_000;
-const SMART_HANDOFF_PREFIX = '[AGY Cockpit Smart Handoff]';
+const SMART_HANDOFF_PREFIXES = ['[AGY Cockpit Smart Handoff]', '[Context Monitor Smart Handoff]'];
 
 function clampNumber(value, min, max, fallback) {
   const n = Number(value);
@@ -111,6 +114,26 @@ export function normalizeBudgetConfig(raw = {}, options = {}) {
       src.soundEffects !== undefined
         ? Boolean(src.soundEffects)
         : DEFAULT_BUDGET_CONFIG.soundEffects,
+    quotaAlerts:
+      src.quotaAlerts !== undefined
+        ? Boolean(src.quotaAlerts)
+        : DEFAULT_BUDGET_CONFIG.quotaAlerts,
+    quotaWarnRemainingPct: Math.round(
+      clampNumber(
+        src.quotaWarnRemainingPct,
+        5,
+        50,
+        DEFAULT_BUDGET_CONFIG.quotaWarnRemainingPct
+      )
+    ),
+    quotaCriticalRemainingPct: Math.round(
+      clampNumber(
+        src.quotaCriticalRemainingPct,
+        1,
+        25,
+        DEFAULT_BUDGET_CONFIG.quotaCriticalRemainingPct
+      )
+    ),
     warnSound,
     capSound,
   };
@@ -149,6 +172,9 @@ export function getBudgetSignature(cfg) {
     cfg.warnRatio,
     cfg.desktopToast ? 1 : 0,
     cfg.soundEffects ? 1 : 0,
+    cfg.quotaAlerts ? 1 : 0,
+    cfg.quotaWarnRemainingPct ?? 25,
+    cfg.quotaCriticalRemainingPct ?? 10,
   ].join(':');
 }
 
@@ -413,7 +439,78 @@ function writeHookState(statePath, state) {
 
 export function isSmartHandoffPrompt(text) {
   const s = String(text || '').trim();
-  return s.startsWith(SMART_HANDOFF_PREFIX) || s.includes(SMART_HANDOFF_PREFIX);
+  return SMART_HANDOFF_PREFIXES.some((p) => s.startsWith(p) || s.includes(p));
+}
+
+/**
+ * Evaluate live quota buckets against configured low-quota thresholds and fire
+ * debounced native desktop toasts + sound effects (once per bucket reset window
+ * per threshold tier).
+ */
+export function createQuotaAlertTracker(options = {}) {
+  const notified = new Map(); // key -> 'warn' | 'cap'
+  const alertFn =
+    typeof options.alertFn === 'function'
+      ? options.alertFn
+      : (payload) =>
+          sendNativeAlert({
+            ...payload,
+            platform: options.platform,
+            spawnFn: options.spawnFn,
+            existsFn: options.existsFn,
+          });
+
+  function checkQuota(quota, config) {
+    const cfg = normalizeBudgetConfig(config, options);
+    if (!cfg.enabled || !cfg.quotaAlerts) return [];
+    if (!quota || !Array.isArray(quota.groups) || quota.groups.length === 0) return [];
+
+    const warnPct = cfg.quotaWarnRemainingPct;
+    const critPct = Math.min(warnPct, cfg.quotaCriticalRemainingPct);
+    const fired = [];
+
+    for (const group of quota.groups) {
+      for (const bucket of Array.isArray(group?.buckets) ? group.buckets : []) {
+        if (!bucket || bucket.disabled || typeof bucket.remainingPct !== 'number') continue;
+        const rem = bucket.remainingPct;
+        const key = `${group.key || 'gen'}:${bucket.windowKind || bucket.id}:${bucket.resetMs || 0}`;
+
+        if (rem > warnPct + 3) {
+          notified.delete(key);
+          continue;
+        }
+
+        const prev = notified.get(key) || '';
+        let nextLevel = '';
+        if (rem <= critPct && prev !== 'cap') {
+          nextLevel = 'cap';
+        } else if (rem <= warnPct && !prev) {
+          nextLevel = 'warn';
+        }
+        if (!nextLevel) continue;
+
+        notified.set(key, nextLevel);
+        if (notified.size > 64) {
+          notified.delete(notified.keys().next().value);
+        }
+
+        const title =
+          nextLevel === 'cap'
+            ? `Low ${bucket.windowLabel} quota: ${rem}% left (${group.label})`
+            : `${bucket.windowLabel} quota at ${rem}% left (${group.label})`;
+        const body =
+          nextLevel === 'cap'
+            ? 'Consider switching to a lighter model or handing off to a fresh chat to conserve quota.'
+            : 'Keep chats compact and hand off before hitting large context sizes.';
+
+        alertFn({ level: nextLevel, title, body, config: cfg });
+        fired.push({ key, level: nextLevel, title, body, remainingPct: rem });
+      }
+    }
+    return fired;
+  }
+
+  return { checkQuota, reset: () => notified.clear() };
 }
 
 /**

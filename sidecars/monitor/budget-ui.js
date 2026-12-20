@@ -122,6 +122,7 @@
         `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="enabled"${cfg.enabled ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Enable budget warnings</span></label>`,
         `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="desktopToast"${cfg.desktopToast ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Native desktop toast</span></label>`,
         `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="soundEffects"${cfg.soundEffects ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Sound effects</span></label>`,
+        `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="quotaAlerts"${cfg.quotaAlerts ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Low-quota alerts (${cfg.quotaWarnRemainingPct}% / ${cfg.quotaCriticalRemainingPct}%)</span></label>`,
         '</div>',
         noteHtml,
         '<div class="update-pop-actions">',

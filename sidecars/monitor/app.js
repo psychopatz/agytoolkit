@@ -89,6 +89,10 @@
       'budgetUi' in env
         ? env.budgetUi
         : win.__ContextMonitorBudgetUi ?? globalThis.__ContextMonitorBudgetUi ?? null;
+    const cockpitMod =
+      'cockpitUi' in env
+        ? env.cockpitUi
+        : win.__ContextMonitorCockpitUi ?? globalThis.__ContextMonitorCockpitUi ?? null;
 
     const $ = (id) => doc.getElementById(id);
     const params = new SearchParams(loc?.search || '');
@@ -139,6 +143,7 @@
           onOpen: () => {
             hideTooltip();
             budgetUi?.close?.(false);
+            cockpitUi?.close?.(false);
           },
           onTriggerPoll: () => {
             if (destroyed) return;
@@ -160,6 +165,34 @@
           onOpen: () => {
             hideTooltip();
             updaterUi?.close?.(false);
+            cockpitUi?.close?.(false);
+          },
+          onTriggerPoll: () => {
+            if (destroyed) return;
+            etag = '';
+            if (pollInFlight) {
+              repollQueued = true;
+              return;
+            }
+            poll();
+          },
+        })
+      : null;
+
+    const cockpitUi = cockpitMod?.createCockpitUi
+      ? cockpitMod.createCockpitUi({
+          window: win,
+          document: doc,
+          navigator: nav,
+          getFetch: () => (win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn),
+          getConvId,
+          now,
+          setTimeout: setT,
+          clearTimeout: clearT,
+          onOpen: () => {
+            hideTooltip();
+            updaterUi?.close?.(false);
+            budgetUi?.close?.(false);
           },
           onTriggerPoll: () => {
             if (destroyed) return;
@@ -448,7 +481,7 @@
       }
 
       const target = eventEl?.closest?.('[data-tt]');
-      if (!target || updaterUi?.isOpen?.() || budgetUi?.isOpen?.()) {
+      if (!target || updaterUi?.isOpen?.() || budgetUi?.isOpen?.() || cockpitUi?.isOpen?.()) {
         if (activeTip?.trigger === 'pointer') hideTooltip();
         return;
       }
@@ -489,7 +522,7 @@
 
     function onFocusIn(e) {
       if (restoringFocus) return;
-      if (updaterUi?.isOpen?.() || budgetUi?.isOpen?.()) return;
+      if (updaterUi?.isOpen?.() || budgetUi?.isOpen?.() || cockpitUi?.isOpen?.()) return;
       const eventEl = toElement(e.target);
       const target = eventEl?.closest?.('[data-tt]');
       if (!target) return;
@@ -510,6 +543,10 @@
 
     function onKeyDown(e) {
       if (e.key === 'Escape') {
+        if (cockpitUi?.isOpen?.()) {
+          cockpitUi.close(true);
+          return;
+        }
         if (budgetUi?.isOpen?.()) {
           budgetUi.close(true);
           return;
@@ -1029,6 +1066,7 @@
       }
       updaterUi?.sync?.(snap.update ?? null, snap.pluginVersion || '');
       budgetUi?.sync?.(snap.budget ?? null);
+      cockpitUi?.sync?.(snap);
 
       const convId = snap.conversationId || getConvId();
       $('conv-title').textContent = snap.title || 'Current Conversation';
@@ -1294,10 +1332,12 @@
         hideTooltip();
         updaterUi?.close?.(false);
         budgetUi?.close?.(false);
+        cockpitUi?.close?.(false);
         return;
       }
       updaterUi?.reposition?.();
       budgetUi?.reposition?.();
+      cockpitUi?.reposition?.();
       const resolved = resolveVisibleTipTarget();
       if (resolved) {
         const pos = activeTip.trigger === 'pointer' ? activeTip.pos : null;
@@ -1309,6 +1349,7 @@
       hideTooltip();
       updaterUi?.reposition?.();
       budgetUi?.reposition?.();
+      cockpitUi?.reposition?.();
     }
 
     function onResize() {
@@ -1339,7 +1380,10 @@
 
     if (env.autoStart !== false) {
       freshnessTimer = setInt(() => {
-        if (!destroyed && !isHidden()) renderFreshness();
+        if (!destroyed && !isHidden()) {
+          renderFreshness();
+          cockpitUi?.tickFreshness?.();
+        }
       }, 1000);
       poll();
     }
@@ -1378,6 +1422,7 @@
       win.removeEventListener('resize', onResize);
       updaterUi?.destroy?.();
       budgetUi?.destroy?.();
+      cockpitUi?.destroy?.();
       hideTooltip();
     }
 

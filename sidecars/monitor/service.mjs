@@ -20,6 +20,7 @@ import {
 import { createCompactionLearner } from './compaction-learner.mjs';
 import { createDisabledUpdateSnapshot, createUpdater } from './updater.mjs';
 import {
+  createQuotaAlertTracker,
   evaluateBudgetState,
   fmtCompactTokens,
   getBudgetSignature,
@@ -27,6 +28,14 @@ import {
   saveBudgetConfig,
   sendNativeAlert,
 } from './budget-guard.mjs';
+import { createLsClient, getQuotaSignature, uriToLocalPath } from './ls-rpc.mjs';
+import {
+  buildInstantLocalHandoff,
+  buildSmartHandoffRequest,
+  extractLatestSmartHandoff,
+  inferWorkspacePathFromTranscript,
+} from './handoff.mjs';
+import { createGitDriftTracker, getGitDriftSignature } from './git-drift.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export { ID_RE };
@@ -41,6 +50,7 @@ export const STATIC_ROUTES = {
   '/ui-utils.js': ['ui-utils.js', 'application/javascript; charset=utf-8'],
   '/updater-ui.js': ['updater-ui.js', 'application/javascript; charset=utf-8'],
   '/budget-ui.js': ['budget-ui.js', 'application/javascript; charset=utf-8'],
+  '/cockpit-ui.js': ['cockpit-ui.js', 'application/javascript; charset=utf-8'],
   '/heads-up.js': ['heads-up.js', 'application/javascript; charset=utf-8'],
   '/change-note.js': ['change-note.js', 'application/javascript; charset=utf-8'],
   '/chart-guides.js': ['chart-guides.js', 'application/javascript; charset=utf-8'],
@@ -314,6 +324,56 @@ export function createMonitorService(options = {}) {
     };
   };
 
+  const quotaAlertTracker = createQuotaAlertTracker({
+    platform: options.platform,
+    alertFn: options.sendNativeAlertFn,
+  });
+
+  const lsClient =
+    options.lsClient ||
+    createLsClient({
+      env: options.lsEnv,
+      callRpc: options.callRpc,
+      now: options.now,
+      quotaTtlMs: options.quotaTtlMs,
+      modelsTtlMs: options.modelsTtlMs,
+      onQuotaUpdate: (q) => {
+        quotaAlertTracker.checkQuota(q, getBudgetConfig());
+      },
+    });
+
+  const gitDriftTracker =
+    options.gitDriftTracker ||
+    createGitDriftTracker({
+      now: options.now,
+      execFileFn: options.gitExecFileFn,
+    });
+
+  const getDefaultProjectId =
+    typeof options.getDefaultProjectId === 'function'
+      ? options.getDefaultProjectId
+      : () => options.defaultProjectId || '';
+
+  const resolveConvWorkspace = (convId, transcriptPath, explicitUri = '') => {
+    const fromExplicit = uriToLocalPath(explicitUri);
+    if (fromExplicit) {
+      return { workspacePath: fromExplicit, projectId: getDefaultProjectId() };
+    }
+    const meta = lsClient.getCachedTrajectoryMeta(convId, true);
+    if (meta?.workspacePath) {
+      return {
+        workspacePath: meta.workspacePath,
+        projectId: meta.projectId || getDefaultProjectId(),
+      };
+    }
+    const inferredFile = transcriptPath ? inferWorkspacePathFromTranscript(transcriptPath) : '';
+    const gitRoot = inferredFile ? gitDriftTracker.resolveRoot(inferredFile) : '';
+    return {
+      workspacePath: gitRoot || '',
+      projectId: meta?.projectId || getDefaultProjectId(),
+    };
+  };
+
   function handlePage() {
     const html = readFileSync(join(baseDir, 'index.html'), 'utf-8').replaceAll(
       '{{VERSION}}',
@@ -478,7 +538,19 @@ export function createMonitorService(options = {}) {
       : 'none';
 
     const budget = buildBudgetPayload(publicSnap.hasData ? publicSnap.currentContext : 0);
-    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}`;
+    const quota = lsClient.getCachedQuota(true);
+    const quotaSig = getQuotaSignature(quota);
+    const wsInfo = resolveConvWorkspace(convId, located.path, data?.workspaceUri || '');
+    const lastReplyMs = publicSnap.latest?.createdAt
+      ? Date.parse(publicSnap.latest.createdAt) || 0
+      : 0;
+    const gitDrift =
+      options.enableGitDrift === false || !wsInfo.workspacePath
+        ? null
+        : gitDriftTracker.getDrift(wsInfo.workspacePath, lastReplyMs);
+    const gitSig = getGitDriftSignature(gitDrift);
+
+    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${quotaSig}|${gitSig}`;
     if (data?.etag && data.etag === etag) {
       return { unchanged: true, etag };
     }
@@ -491,10 +563,112 @@ export function createMonitorService(options = {}) {
       subagents: sub.summary,
       compactionGuide,
       budget,
+      quota,
+      gitDrift,
+      workspacePath: wsInfo.workspacePath,
       update,
       ...publicSnap,
       ...(publicSnap.hasData ? {} : { reason: 'waiting_for_first_turn' }),
     };
+  }
+
+  async function handleQuotaGet() {
+    const quota = await lsClient.fetchQuota(false);
+    return { ok: Boolean(quota), quota, available: lsClient.isConfigured() };
+  }
+
+  async function handleQuotaRefresh() {
+    const quota = await lsClient.fetchQuota(true);
+    return { ok: Boolean(quota), quota, available: lsClient.isConfigured() };
+  }
+
+  async function handleModelsGet() {
+    const res = await lsClient.fetchModels(false);
+    return { ok: res.available, ...res };
+  }
+
+  async function handleHandoffLocal(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    const dirs = resolveAppDataDirs();
+    const located = locateTranscript(convId, dirs);
+    const meta = (await lsClient.fetchTrajectoryMeta(convId, false)) || null;
+    const explicitPath = uriToLocalPath(data?.workspaceUri || '');
+    const inferredFile = located.path ? inferWorkspacePathFromTranscript(located.path) : '';
+    const gitRoot = inferredFile ? gitDriftTracker.resolveRoot(inferredFile) : '';
+    const workspacePath = explicitPath || meta?.workspacePath || gitRoot || '';
+
+    const built = buildInstantLocalHandoff({
+      transcriptPath: located.path || '',
+      workspacePath,
+      focusTopic: String(data?.focusTopic || ''),
+    });
+    return { ok: true, ...built, workspacePath };
+  }
+
+  async function handleHandoffSmart(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    const meta = (await lsClient.fetchTrajectoryMeta(convId, false)) || null;
+    const workspacePath = uriToLocalPath(data?.workspaceUri || '') || meta?.workspacePath || '';
+    const requestText = buildSmartHandoffRequest({
+      workspacePath,
+      focusTopic: String(data?.focusTopic || ''),
+    });
+    const sent = await lsClient.sendUserMessage(convId, requestText);
+    if (!sent.ok) return { ok: false, error: sent.error };
+    return { ok: true, status: 'generating' };
+  }
+
+  function handleHandoffStatus(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, status: 'idle', prompt: '' };
+    }
+    const dirs = resolveAppDataDirs();
+    const located = locateTranscript(convId, dirs);
+    if (!located.path) return { ok: true, status: 'idle', prompt: '' };
+    const extracted = extractLatestSmartHandoff(located.path);
+    return { ok: true, ...extracted };
+  }
+
+  async function handleHandoffCancel(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) return { ok: false, error: 'Missing conversation ID' };
+    return lsClient.cancelInvocation(convId);
+  }
+
+  async function handleHandoffLaunch(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    const message = String(data?.message || '').trim();
+    if (!message) return { ok: false, error: 'Handoff prompt cannot be empty.' };
+
+    let workspacePath = uriToLocalPath(data?.workspaceUri || '');
+    let projectId = String(data?.projectId || '').trim();
+    if (convId && ID_RE.test(convId) && (!workspacePath || !projectId)) {
+      const meta = (await lsClient.fetchTrajectoryMeta(convId, false)) || null;
+      if (!workspacePath && meta?.workspacePath) workspacePath = meta.workspacePath;
+      if (!projectId && meta?.projectId) projectId = meta.projectId;
+      if (!workspacePath) {
+        const dirs = resolveAppDataDirs();
+        const located = locateTranscript(convId, dirs);
+        const inferred = located.path ? inferWorkspacePathFromTranscript(located.path) : '';
+        if (inferred) workspacePath = gitDriftTracker.resolveRoot(inferred) || '';
+      }
+    }
+    if (!projectId) projectId = getDefaultProjectId();
+
+    return lsClient.startFreshConversation({
+      message,
+      workspacePath,
+      projectId,
+      modelEnum: String(data?.modelEnum || '').trim(),
+      isAlias: Boolean(data?.isAlias),
+    });
   }
 
   function handleBudgetGet() {
@@ -572,6 +746,14 @@ export function createMonitorService(options = {}) {
     handleBudgetGet,
     handleBudgetUpdate,
     handleBudgetTestAlert,
+    handleQuotaGet,
+    handleQuotaRefresh,
+    handleModelsGet,
+    handleHandoffLocal,
+    handleHandoffSmart,
+    handleHandoffStatus,
+    handleHandoffCancel,
+    handleHandoffLaunch,
     handleUpdateStatus,
     handleUpdateApply,
     handleUpdateDismiss,
