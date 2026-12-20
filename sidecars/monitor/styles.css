@@ -281,7 +281,7 @@ body {
   border-radius: 9999px;
   border: 1px solid var(--cm-border-subtle);
   background: var(--cm-surface-card);
-  color: var(--cm-ink-secondary);
+  color: var(--cm-ink-muted);
   font-family: var(--cm-font);
   font-size: 11px;
   font-weight: 600;
@@ -306,7 +306,7 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background: var(--cm-status-ok);
+  background: var(--cm-reused);
   flex-shrink: 0;
 }
 
@@ -350,7 +350,7 @@ body {
   justify-content: space-between;
   align-items: center;
   font-size: 11px;
-  color: var(--cm-ink-secondary);
+  color: var(--cm-ink-muted);
 }
 
 .budget-chip-row {
@@ -365,7 +365,7 @@ body {
   border-radius: 6px;
   border: 1px solid var(--cm-border-subtle);
   background: transparent;
-  color: var(--cm-ink-secondary);
+  color: var(--cm-ink-muted);
   font-family: var(--cm-mono);
   font-size: 11px;
   cursor: pointer;
@@ -441,6 +441,40 @@ body {
   color: var(--cm-guide-heavy-text);
 }
 
+.heads-up-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.heads-up-compact-btn {
+  appearance: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cm-guide-heavy-border);
+  background: var(--cm-surface-card);
+  color: var(--cm-guide-heavy-text);
+  font-family: var(--cm-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.heads-up-compact-btn:hover:not(:disabled) {
+  border-color: var(--cm-accent-primary);
+  color: var(--cm-accent-primary);
+}
+
+.heads-up-compact-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 .git-drift-pill {
   display: inline-flex;
   align-items: center;
@@ -448,7 +482,7 @@ body {
   border-radius: 9999px;
   border: 1px solid var(--cm-border-subtle);
   background: var(--cm-surface-card);
-  color: var(--cm-ink-secondary);
+  color: var(--cm-ink-muted);
   font-size: 10.5px;
   line-height: 1.4;
   white-space: nowrap;
@@ -511,86 +545,146 @@ body {
   color: var(--cm-accent-primary);
 }
 
-.quota-body {
+/* Compact Circular Quota Ring Footer */
+.quota-footer {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.quota-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.quota-group-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--cm-ink-secondary);
-}
-
-.quota-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.quota-row-head {
-  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cm-border-subtle);
+  background: var(--cm-surface-card);
+}
+
+.quota-ring-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.quota-ring-group {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
 }
 
-.quota-win-label {
+.quota-ring-group-tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--cm-ink-muted);
+  white-space: nowrap;
+}
+
+.quota-ring-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: default;
+}
+
+.quota-ring-wrap {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.quota-ring-svg {
+  width: 30px;
+  height: 30px;
+  display: block;
+  transform: rotate(-90deg);
+}
+
+.quota-ring-track {
+  fill: none;
+  stroke: var(--cm-surface-track);
+  stroke-width: 3.2;
+}
+
+.quota-ring-arc {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease;
+}
+
+.quota-ring-arc.ok {
+  stroke: var(--cm-reused);
+}
+
+.quota-ring-arc.warn {
+  stroke: var(--cm-guide-heavy);
+}
+
+.quota-ring-arc.error {
+  stroke: var(--cm-status-error);
+}
+
+.quota-ring-val {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--cm-mono);
+  font-size: 8.5px;
+  font-weight: 700;
   color: var(--cm-ink-primary);
-  font-weight: 500;
+  pointer-events: none;
 }
 
-.quota-win-meta {
+.quota-ring-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.quota-ring-label {
   font-size: 10.5px;
-}
-
-.quota-pct.ok {
-  color: var(--cm-status-ok);
   font-weight: 600;
+  color: var(--cm-ink-primary);
+  white-space: nowrap;
 }
 
-.quota-pct.warn {
-  color: var(--cm-guide-heavy-text);
-  font-weight: 600;
+.quota-ring-reset {
+  font-size: 9.5px;
+  color: var(--cm-ink-muted);
+  white-space: nowrap;
 }
 
-.quota-pct.error {
-  color: var(--cm-status-error-text);
-  font-weight: 600;
-}
-
-.quota-track {
-  height: 5px;
+.quota-refresh-icon {
+  appearance: none;
+  width: 24px;
+  height: 24px;
   border-radius: 9999px;
-  background: var(--cm-bar-track);
-  overflow: hidden;
+  border: 1px solid var(--cm-border-subtle);
+  background: transparent;
+  color: var(--cm-ink-muted);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.12s ease, color 0.12s ease;
 }
 
-.quota-fill {
-  height: 100%;
-  border-radius: 9999px;
-  transition: width 0.2s ease;
+.quota-refresh-icon:hover:not(:disabled) {
+  border-color: var(--cm-accent-primary);
+  color: var(--cm-accent-primary);
 }
 
-.quota-fill.ok {
-  background: var(--cm-status-ok);
-}
-
-.quota-fill.warn {
-  background: var(--cm-guide-heavy);
-}
-
-.quota-fill.error {
-  background: var(--cm-status-error);
+.quota-refresh-icon:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .handoff-popover {
@@ -636,11 +730,11 @@ body {
 .handoff-note {
   margin-top: 8px;
   font-size: 11px;
-  color: var(--cm-ink-secondary);
+  color: var(--cm-ink-muted);
 }
 
 .handoff-note.is-ok {
-  color: var(--cm-status-ok);
+  color: var(--cm-reused-text);
 }
 
 .handoff-note.is-err {

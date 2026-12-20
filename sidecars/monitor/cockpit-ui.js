@@ -2,6 +2,9 @@
   const COLD_CACHE_IDLE_MS = 25 * 60 * 1000;
   const COLD_CACHE_MIN_TOKENS = 120_000;
   const SMART_POLL_MS = 1500;
+  const COMPACT_RESET_MS = 2500;
+  const RING_RADIUS = 11.5;
+  const RING_CIRC = 2 * Math.PI * RING_RADIUS;
 
   const sharedUi = globalThis.__ContextMonitorUiUtils || {};
   const esc =
@@ -33,6 +36,40 @@
     const days = Math.floor(hours / 24);
     const remH = hours % 24;
     return remH > 0 ? `resets in ${days}d ${remH}h` : `resets in ${days}d`;
+  }
+
+  function fmtShortReset(resetMs, nowMs) {
+    const ms = Number(resetMs) || 0;
+    if (!ms || ms <= nowMs) return '';
+    const diffMin = Math.max(1, Math.round((ms - nowMs) / 60_000));
+    if (diffMin < 60) return `${diffMin}m`;
+    const hours = Math.floor(diffMin / 60);
+    const mins = diffMin % 60;
+    if (hours < 24) return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+    const days = Math.floor(hours / 24);
+    const remH = hours % 24;
+    return remH > 0 ? `${days}d${remH}h` : `${days}d`;
+  }
+
+  function shortGroupTag(label) {
+    const s = String(label || '').trim();
+    if (!s) return '';
+    const low = s.toLowerCase();
+    if (low.includes('claude') && (low.includes('gpt') || low.includes('openai'))) return 'Claude/GPT';
+    if (low.includes('gemini')) return 'Gemini';
+    if (low.includes('claude')) return 'Claude';
+    if (low.includes('openai') || low.includes('gpt')) return 'OpenAI';
+    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+  }
+
+  function shortWindowLabel(bucket) {
+    const kind = bucket?.windowKind || '';
+    if (kind === '5h') return '5h';
+    if (kind === 'weekly') return 'Wk';
+    if (kind === 'daily') return '24h';
+    if (kind === 'monthly') return 'Mo';
+    const lbl = String(bucket?.windowLabel || 'Quota').trim();
+    return lbl.length > 8 ? `${lbl.slice(0, 7)}…` : lbl;
   }
 
   function quotaBarTier(remainingPct) {
@@ -69,6 +106,7 @@
     const coldBanner = doc.getElementById('cold-cache-banner');
     const coldCopy = doc.getElementById('cold-cache-copy');
     const coldBtn = doc.getElementById('cold-cache-handoff-btn');
+    const compactBannerBtn = doc.getElementById('heads-up-compact-btn');
 
     let destroyed = false;
     let open = false;
@@ -83,6 +121,8 @@
     let busy = false;
     let smartGenerating = false;
     let smartPollTimer = 0;
+    let compactBusy = false;
+    let compactResetTimer = 0;
     let statusText = '';
     let statusTone = ''; // '' | 'ok' | 'err'
     let quotaRefreshing = false;
@@ -147,35 +187,54 @@
       }
       quotaCard.classList.remove('hidden');
       const nowMs = nowFn();
+      const circStr = RING_CIRC.toFixed(2);
       const htmlParts = [];
 
       for (const g of groups) {
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         if (buckets.length === 0) continue;
-        htmlParts.push('<div class="quota-group">');
+        htmlParts.push('<div class="quota-ring-group">');
         if (groups.length > 1) {
-          htmlParts.push(`<div class="quota-group-label">${esc(g.label)}</div>`);
+          const tag = shortGroupTag(g.label);
+          if (tag) {
+            htmlParts.push(`<span class="quota-ring-group-tag">${esc(tag)}</span>`);
+          }
         }
         for (const b of buckets) {
           const rem = typeof b.remainingPct === 'number' ? b.remainingPct : null;
           const used = typeof b.usedPct === 'number' ? b.usedPct : null;
-          const tier = quotaBarTier(rem);
-          const pctWidth = rem !== null ? Math.min(100, Math.max(2, rem)) : 0;
-          const resetStr = fmtResetCountdown(b.resetMs, nowMs);
-          const pctLabel =
+          const pctNum =
             rem !== null
-              ? `${Math.round(rem)}% left`
+              ? Math.min(100, Math.max(0, rem))
               : used !== null
-                ? `${Math.round(used)}% used`
-                : '—';
+                ? Math.min(100, Math.max(0, 100 - used))
+                : 0;
+          const tier = quotaBarTier(rem !== null ? rem : used !== null ? 100 - used : null);
+          const dashOffset = (RING_CIRC * (1 - pctNum / 100)).toFixed(2);
+          const valLabel = rem !== null || used !== null ? `${Math.round(pctNum)}%` : '—';
+          const shortWin = shortWindowLabel(b);
+          const shortReset = fmtShortReset(b.resetMs, nowMs);
+          const fullReset = fmtResetCountdown(b.resetMs, nowMs);
+          const tooltip = [
+            `${g.label || 'Account'} · ${b.windowLabel || 'Window'}`,
+            rem !== null ? `${Math.round(rem)}% left` : used !== null ? `${Math.round(used)}% used` : 'Status unavailable',
+            fullReset || null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
           htmlParts.push(
-            '<div class="quota-row">',
-            '<div class="quota-row-head">',
-            `<span class="quota-win-label">${esc(b.windowLabel || 'Window')}</span>`,
-            `<span class="quota-win-meta mono"><span class="quota-pct ${tier}">${esc(pctLabel)}</span>${resetStr ? ` · <span class="muted">${esc(resetStr)}</span>` : ''}</span>`,
+            `<div class="quota-ring-item" title="${esc(tooltip)}">`,
+            '<div class="quota-ring-wrap">',
+            '<svg class="quota-ring-svg" viewBox="0 0 30 30" aria-hidden="true">',
+            `<circle class="quota-ring-track" cx="15" cy="15" r="${RING_RADIUS}"/>`,
+            `<circle class="quota-ring-arc ${tier}" cx="15" cy="15" r="${RING_RADIUS}" stroke-dasharray="${circStr}" stroke-dashoffset="${dashOffset}"/>`,
+            '</svg>',
+            `<span class="quota-ring-val">${esc(valLabel)}</span>`,
             '</div>',
-            '<div class="quota-track">',
-            `<div class="quota-fill ${tier}" style="width: ${pctWidth}%"></div>`,
+            '<div class="quota-ring-meta">',
+            `<span class="quota-ring-label">${esc(shortWin)}</span>`,
+            shortReset ? `<span class="quota-ring-reset mono">${esc(shortReset)}</span>` : '',
             '</div>',
             '</div>'
           );
@@ -189,7 +248,7 @@
       }
       if (quotaRefreshBtn) {
         quotaRefreshBtn.disabled = quotaRefreshing;
-        quotaRefreshBtn.textContent = quotaRefreshing ? '…' : 'Refresh';
+        quotaRefreshBtn.textContent = quotaRefreshing ? '…' : '↻';
       }
     }
 
@@ -266,6 +325,7 @@
         '<div class="handoff-btn-row">',
         `<button type="button" class="update-btn${mode === 'local' ? ' primary' : ''}" data-handoff-action="gen-local"${busy ? ' disabled' : ''}>Instant (0 tok)</button>`,
         `<button type="button" class="update-btn${mode === 'smart' ? ' primary' : ''}" data-handoff-action="gen-smart"${busy || smartGenerating ? ' disabled' : ''}>${smartGenerating ? 'Generating…' : 'Smart (LLM)'}</button>`,
+        `<button type="button" class="update-btn" data-handoff-action="compact"${busy || compactBusy ? ' disabled' : ''} title="Send /compact to shorten this conversation in place">Compact</button>`,
         cancelBtn,
         '</div>',
         '<div class="handoff-field">',
@@ -502,7 +562,64 @@
         quotaRefreshing = false;
         if (quotaRefreshBtn) {
           quotaRefreshBtn.disabled = false;
-          quotaRefreshBtn.textContent = 'Refresh';
+          quotaRefreshBtn.textContent = '↻';
+        }
+      }
+    }
+
+    async function triggerCompact(fromBanner = false) {
+      const f = getFetch();
+      const convId = lastSnap?.conversationId || getConvId();
+      if (!f || !convId || compactBusy) return;
+      compactBusy = true;
+      if (compactResetTimer) {
+        clearT(compactResetTimer);
+        compactResetTimer = 0;
+      }
+      if (compactBannerBtn) {
+        compactBannerBtn.disabled = true;
+        compactBannerBtn.textContent = 'Compacting…';
+      }
+      if (!fromBanner && open) {
+        statusText = 'Sending /compact to active conversation…';
+        statusTone = '';
+        renderPopover();
+      }
+      let ok = false;
+      let errMsg = '';
+      try {
+        const res = await f('/api/compact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: convId,
+            focusTopic: fromBanner ? '' : focusTopic,
+          }),
+        });
+        const data = await res?.json?.();
+        ok = Boolean(data?.ok);
+        errMsg = data?.error || '';
+        if (ok) onTriggerPoll?.();
+      } catch {
+        errMsg = 'Could not trigger /compact.';
+      } finally {
+        compactBusy = false;
+        if (compactBannerBtn) {
+          compactBannerBtn.textContent = ok ? 'Sent /compact' : 'Compact failed';
+          compactBannerBtn.disabled = false;
+          compactResetTimer = setT(() => {
+            compactResetTimer = 0;
+            if (!destroyed && compactBannerBtn) {
+              compactBannerBtn.textContent = 'Run /compact';
+            }
+          }, COMPACT_RESET_MS);
+        }
+        if (!fromBanner && open) {
+          statusText = ok
+            ? 'Sent /compact to active chat.'
+            : errMsg || 'Could not trigger /compact.';
+          statusTone = ok ? 'ok' : 'err';
+          renderPopover();
         }
       }
     }
@@ -546,9 +663,15 @@
       if (action === 'close') close(true);
       else if (action === 'gen-local') void generateLocal();
       else if (action === 'gen-smart') void generateSmart();
+      else if (action === 'compact') void triggerCompact(false);
       else if (action === 'cancel') void cancelSmart();
       else if (action === 'launch') void launchFreshChat();
       else if (action === 'copy') void copyPrompt();
+    }
+
+    function onCompactBannerClick(e) {
+      e?.stopPropagation?.();
+      void triggerCompact(true);
     }
 
     function onPopoverInput(e) {
@@ -591,6 +714,7 @@
     handoffPopover?.addEventListener('change', onPopoverChange);
     quotaRefreshBtn?.addEventListener('click', refreshQuota);
     coldBtn?.addEventListener('click', onColdBtnClick);
+    compactBannerBtn?.addEventListener('click', onCompactBannerClick);
     doc.addEventListener('click', onDocClick);
 
     function sync(snap) {
@@ -623,12 +747,17 @@
       open = false;
       smartGenerating = false;
       stopSmartPoll();
+      if (compactResetTimer) {
+        clearT(compactResetTimer);
+        compactResetTimer = 0;
+      }
       handoffPill?.removeEventListener('click', onPillClick);
       handoffPopover?.removeEventListener('click', onPopoverClick);
       handoffPopover?.removeEventListener('input', onPopoverInput);
       handoffPopover?.removeEventListener('change', onPopoverChange);
       quotaRefreshBtn?.removeEventListener('click', refreshQuota);
       coldBtn?.removeEventListener('click', onColdBtnClick);
+      compactBannerBtn?.removeEventListener('click', onCompactBannerClick);
       doc.removeEventListener('click', onDocClick);
     }
 

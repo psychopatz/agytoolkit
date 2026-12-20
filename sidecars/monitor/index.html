@@ -76,13 +76,16 @@
     <div id="dashboard" class="dashboard hidden">
       <!-- Early 75% Auto-Compaction Heads-Up Banner -->
       <section id="heads-up-banner" class="heads-up-banner hidden" role="status">
-        <div class="heads-up-title">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 1.5L14.5 13.5H1.5L8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-            <path d="M8 6V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            <circle cx="8" cy="11.6" r="0.9" fill="currentColor"/>
-          </svg>
-          <span id="heads-up-heading">Getting close to auto-compact</span>
+        <div class="heads-up-head-row">
+          <div class="heads-up-title">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 1.5L14.5 13.5H1.5L8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              <path d="M8 6V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              <circle cx="8" cy="11.6" r="0.9" fill="currentColor"/>
+            </svg>
+            <span id="heads-up-heading">Getting close to auto-compact</span>
+          </div>
+          <button id="heads-up-compact-btn" class="heads-up-compact-btn" type="button" title="Send /compact to the active conversation">Run /compact</button>
         </div>
         <p id="heads-up-copy" class="heads-up-body"></p>
       </section>
@@ -140,15 +143,6 @@
             </div>
           </div>
         </div>
-      </section>
-
-      <!-- Live 5-Hour & Weekly Quota Card -->
-      <section id="quota-card" class="card quota-card hidden">
-        <div class="card-head">
-          <span class="plain-label">Account quota</span>
-          <button id="quota-refresh-btn" class="steps-toggle-btn" type="button">Refresh</button>
-        </div>
-        <div id="quota-body" class="quota-body"></div>
       </section>
 
       <!-- Conditional "Why it changed" Note -->
@@ -226,6 +220,12 @@
         </div>
       </section>
     </div>
+
+    <!-- Compact Circular Quota Ring Footer -->
+    <section id="quota-card" class="quota-footer hidden" aria-label="Account quota">
+      <div id="quota-body" class="quota-ring-strip"></div>
+      <button id="quota-refresh-btn" class="quota-refresh-icon" type="button" title="Refresh account quota" aria-label="Refresh account quota">↻</button>
+    </section>
 
     <footer class="cm-footer muted small">
       <span id="plugin-version">Context Monitor</span>

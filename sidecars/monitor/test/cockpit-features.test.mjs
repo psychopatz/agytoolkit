@@ -312,8 +312,25 @@ test('service wires quota, models, dual-mode handoff, and fresh chat launch via 
     const cancelRes = await svc.handleHandoffCancel({ conversationId: convId });
     assert.equal(cancelRes.ok, true);
 
+    const compactPlain = await svc.handleCompact({ conversationId: convId });
+    assert.equal(compactPlain.ok, true);
+    assert.equal(compactPlain.command, '/compact');
+
+    const compactFocused = await svc.handleCompact({
+      conversationId: convId,
+      focusTopic: 'keep UI layout state',
+    });
+    assert.equal(compactFocused.ok, true);
+    assert.equal(compactFocused.command, '/compact keep UI layout state');
+
     assert.ok(rpcCalls.some((c) => c.method === 'StartCascade'));
-    assert.ok(rpcCalls.some((c) => c.method === 'SendUserCascadeMessage'));
+    assert.ok(
+      rpcCalls.some(
+        (c) =>
+          c.method === 'SendUserCascadeMessage' &&
+          c.payload?.items?.[0]?.text === '/compact keep UI layout state'
+      )
+    );
     svc.destroy();
   } finally {
     rmSync(dir, { recursive: true, force: true });

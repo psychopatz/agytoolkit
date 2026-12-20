@@ -54,6 +54,7 @@ app.api('/api/handoff/smart', (data) => service.handleHandoffSmart(data), 'POST'
 app.api('/api/handoff/status', (data) => service.handleHandoffStatus(data), 'GET');
 app.api('/api/handoff/cancel', (data) => service.handleHandoffCancel(data), 'POST');
 app.api('/api/handoff/launch', (data) => service.handleHandoffLaunch(data), 'POST');
+app.api('/api/compact', (data) => service.handleCompact(data), 'POST');
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');

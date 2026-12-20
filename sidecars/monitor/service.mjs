@@ -642,6 +642,18 @@ export function createMonitorService(options = {}) {
     return lsClient.cancelInvocation(convId);
   }
 
+  async function handleCompact(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    const focus = String(data?.focusTopic || '').trim();
+    const cmdText = focus ? `/compact ${focus}` : '/compact';
+    const sent = await lsClient.sendUserMessage(convId, cmdText);
+    if (!sent.ok) return { ok: false, error: sent.error };
+    return { ok: true, command: cmdText };
+  }
+
   async function handleHandoffLaunch(data = {}) {
     const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
     const message = String(data?.message || '').trim();
@@ -754,6 +766,7 @@ export function createMonitorService(options = {}) {
     handleHandoffStatus,
     handleHandoffCancel,
     handleHandoffLaunch,
+    handleCompact,
     handleUpdateStatus,
     handleUpdateApply,
     handleUpdateDismiss,
