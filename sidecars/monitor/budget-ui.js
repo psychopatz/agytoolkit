@@ -35,7 +35,20 @@
 
     const pill = doc.getElementById('budget-pill');
     const pillText = doc.getElementById('budget-pill-text');
+    const notifyBtn = doc.getElementById('notify-toggle-btn');
     const popover = doc.getElementById('budget-popover');
+
+    const BELL_ON_SVG =
+      '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+      '<path d="M8 2a4 4 0 0 0-4 4v2.6L2.7 10.6a.6.6 0 0 0 .5.9h9.6a.6.6 0 0 0 .5-.9L12 8.6V6a4 4 0 0 0-4-4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' +
+      '<path d="M6.4 12.8a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' +
+      '</svg>';
+    const BELL_OFF_SVG =
+      '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+      '<path d="M5.2 4.1A4 4 0 0 1 12 6v2.6l.6.9M4 6.7v1.9l-1.3 2a.6.6 0 0 0 .5.9h7.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M6.4 12.8a1.7 1.7 0 0 0 3.2 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' +
+      '<path d="M2.2 2.2 13.8 13.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' +
+      '</svg>';
 
     let destroyed = false;
     let open = false;
@@ -43,7 +56,35 @@
     let busy = false;
     let statusNote = '';
 
+    function isNotifyActive(cfg) {
+      return Boolean(cfg && cfg.enabled && (cfg.desktopToast || cfg.soundEffects));
+    }
+
+    function syncNotifyButton() {
+      if (!notifyBtn) return;
+      const cfg = currentBudget?.config;
+      if (!cfg) {
+        notifyBtn.classList.add('hidden');
+        return;
+      }
+      const on = isNotifyActive(cfg);
+      notifyBtn.classList.remove('hidden');
+      notifyBtn.classList.toggle('is-muted', !on);
+      notifyBtn.disabled = busy;
+      notifyBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      notifyBtn.setAttribute(
+        'aria-label',
+        on ? 'Mute desktop notifications' : 'Enable desktop notifications'
+      );
+      notifyBtn.title = on
+        ? 'Desktop notifications & sound: ON (click to mute)'
+        : 'Desktop notifications & sound: MUTED (click to enable)';
+      const icon = on ? BELL_ON_SVG : BELL_OFF_SVG;
+      if (notifyBtn.innerHTML !== icon) notifyBtn.innerHTML = icon;
+    }
+
     function syncPill() {
+      syncNotifyButton();
       if (!pill || !pillText) return;
       const cfg = currentBudget?.config;
       if (!cfg) {
@@ -208,6 +249,18 @@
       else openPopover();
     }
 
+    function onNotifyBtnClick(e) {
+      e?.stopPropagation?.();
+      const cfg = currentBudget?.config;
+      if (!cfg || busy) return;
+      const turningOn = !isNotifyActive(cfg);
+      patchBudget(
+        turningOn
+          ? { enabled: true, desktopToast: true, soundEffects: true }
+          : { desktopToast: false, soundEffects: false }
+      );
+    }
+
     function onPopoverClick(e) {
       const btn = e?.target?.closest?.('button');
       if (!btn) return;
@@ -246,6 +299,7 @@
     }
 
     pill?.addEventListener('click', onPillClick);
+    notifyBtn?.addEventListener('click', onNotifyBtnClick);
     popover?.addEventListener('click', onPopoverClick);
     popover?.addEventListener('change', onPopoverChange);
     doc.addEventListener('click', onDocClick);
@@ -262,6 +316,7 @@
       destroyed = true;
       open = false;
       pill?.removeEventListener('click', onPillClick);
+      notifyBtn?.removeEventListener('click', onNotifyBtnClick);
       popover?.removeEventListener('click', onPopoverClick);
       popover?.removeEventListener('change', onPopoverChange);
       doc.removeEventListener('click', onDocClick);

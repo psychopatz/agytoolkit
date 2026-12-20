@@ -601,7 +601,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
     triggerAlert(
       'warn',
       `Context nearing ${capFmt} target (${curFmt} / ${capFmt})`,
-      `~${remFmt} left before target. Wrap up this step, then consider AGY Cockpit → Smart Handoff or a fresh chat.`
+      `~${remFmt} left before target. Wrap up this step, then use Context Monitor → Handoff or start a fresh chat.`
     );
     convState.warnNotifiedAt = nowMs;
     stateDirty = true;
@@ -615,7 +615,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
       triggerAlert(
         'cap',
         title,
-        'Consider AGY Cockpit → Smart Handoff or a fresh chat to save weekly quota.'
+        'Use Context Monitor → Handoff or start a fresh chat to save weekly quota.'
       );
       convState.capBucketNotified = overBucket;
       convState.warnNotifiedAt = convState.warnNotifiedAt || nowMs;
