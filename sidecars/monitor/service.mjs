@@ -36,6 +36,7 @@ import {
   inferWorkspacePathFromTranscript,
 } from './handoff.mjs';
 import { createGitDriftTracker, getGitDriftSignature } from './git-drift.mjs';
+import { createStatsController } from './stats-service.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export { ID_RE };
@@ -47,6 +48,7 @@ const HELPER_TRUNCATED_SYM = Symbol.for('contextMonitor.helperTruncated');
 
 export const STATIC_ROUTES = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/stats.css': ['stats.css', 'text/css; charset=utf-8'],
   '/ui-utils.js': ['ui-utils.js', 'application/javascript; charset=utf-8'],
   '/updater-ui.js': ['updater-ui.js', 'application/javascript; charset=utf-8'],
   '/budget-ui.js': ['budget-ui.js', 'application/javascript; charset=utf-8'],
@@ -55,6 +57,7 @@ export const STATIC_ROUTES = {
   '/change-note.js': ['change-note.js', 'application/javascript; charset=utf-8'],
   '/chart-guides.js': ['chart-guides.js', 'application/javascript; charset=utf-8'],
   '/calm-summary.js': ['calm-summary.js', 'application/javascript; charset=utf-8'],
+  '/stats-ui.js': ['stats-ui.js', 'application/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
 };
 
@@ -72,7 +75,7 @@ export function readPluginVersion(baseDir = __dirname) {
       // Try next fallback.
     }
   }
-  return '1.5.1';
+  return '1.6.0';
 }
 
 function safeReaddir(p) {
@@ -373,6 +376,27 @@ export function createMonitorService(options = {}) {
       projectId: meta?.projectId || getDefaultProjectId(),
     };
   };
+
+  let statsController = options.statsController || null;
+  let ownsStatsController = false;
+  function getStatsController() {
+    if (!statsController) {
+      const dirs = resolveAppDataDirs();
+      statsController = createStatsController({
+        antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+        dataDir: options.statsDataDir || options.executableDataDir || undefined,
+        homeDir: options.homeDir,
+        pricingCatalogPath: options.statsPricingCatalogPath,
+        ttlMs: options.statsTtlMs,
+        useWorker: options.statsUseWorker,
+        initialWaitMs: options.statsInitialWaitMs,
+        now: options.now,
+        getLiveModels: () => lsClient.getCachedModels(true)?.models || [],
+      });
+      ownsStatsController = true;
+    }
+    return statsController;
+  }
 
   function handlePage() {
     const html = readFileSync(join(baseDir, 'index.html'), 'utf-8').replaceAll(
@@ -744,9 +768,31 @@ export function createMonitorService(options = {}) {
     return updater.dismiss(data?.version);
   }
 
+  async function handleStatsGet(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    let activeWorkspacePath = '';
+    if (convId && ID_RE.test(convId)) {
+      const dirs = resolveAppDataDirs();
+      const located = locateTranscript(convId, dirs);
+      const wsInfo = resolveConvWorkspace(convId, located.path || '', data?.workspaceUri || '');
+      activeWorkspacePath = wsInfo.workspacePath || '';
+    }
+    return getStatsController().getStats({
+      ...data,
+      activeWorkspacePath,
+    });
+  }
+
+  function handleStatsPreferencesUpdate(data = {}) {
+    return getStatsController().updatePreferences(data || {});
+  }
+
   function destroy() {
     if (ownsUpdater) {
       updater?.stop?.();
+    }
+    if (ownsStatsController) {
+      statsController?.destroy?.();
     }
   }
 
@@ -755,6 +801,8 @@ export function createMonitorService(options = {}) {
     handlePage,
     handleStatic,
     handleContext,
+    handleStatsGet,
+    handleStatsPreferencesUpdate,
     handleBudgetGet,
     handleBudgetUpdate,
     handleBudgetTestAlert,

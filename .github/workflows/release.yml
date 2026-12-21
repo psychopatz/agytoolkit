@@ -89,6 +89,15 @@ jobs:
              sidecars/monitor/parser.mjs \
              sidecars/monitor/service.mjs \
              sidecars/monitor/sidecar.json \
+             sidecars/monitor/stats-aggregator.mjs \
+             sidecars/monitor/stats-pricing.json \
+             sidecars/monitor/stats-proto.mjs \
+             sidecars/monitor/stats-scanner.mjs \
+             sidecars/monitor/stats-service.mjs \
+             sidecars/monitor/stats-sqlite.mjs \
+             sidecars/monitor/stats-ui.js \
+             sidecars/monitor/stats-worker.mjs \
+             sidecars/monitor/stats.css \
              sidecars/monitor/styles.css \
              sidecars/monitor/ui-utils.js \
              sidecars/monitor/updater-ui.js \

@@ -14,6 +14,7 @@ const HEADS_UP_JS_PATH = join(MONITOR_DIR, 'heads-up.js');
 const CHANGE_NOTE_JS_PATH = join(MONITOR_DIR, 'change-note.js');
 const CHART_GUIDES_JS_PATH = join(MONITOR_DIR, 'chart-guides.js');
 const CALM_SUMMARY_JS_PATH = join(MONITOR_DIR, 'calm-summary.js');
+const STATS_UI_JS_PATH = join(MONITOR_DIR, 'stats-ui.js');
 const APP_JS_PATH = join(MONITOR_DIR, 'app.js');
 
 const VOID_TAGS = new Set([
@@ -1371,6 +1372,7 @@ export function loadMonitorAppModule({ window, document, disableAutoBoot = true,
   const changeNoteCode = readFileSync(CHANGE_NOTE_JS_PATH, 'utf8');
   const guidesCode = readFileSync(CHART_GUIDES_JS_PATH, 'utf8');
   const calmSummaryCode = readFileSync(CALM_SUMMARY_JS_PATH, 'utf8');
+  const statsUiCode = readFileSync(STATS_UI_JS_PATH, 'utf8');
   const code = readFileSync(APP_JS_PATH, 'utf8');
   if (window && disableAutoBoot) {
     window.__CM_DISABLE_AUTO_BOOT__ = true;
@@ -1398,6 +1400,7 @@ export function loadMonitorAppModule({ window, document, disableAutoBoot = true,
   vm.runInContext(changeNoteCode, ctx, { filename: CHANGE_NOTE_JS_PATH });
   vm.runInContext(guidesCode, ctx, { filename: CHART_GUIDES_JS_PATH });
   vm.runInContext(calmSummaryCode, ctx, { filename: CALM_SUMMARY_JS_PATH });
+  vm.runInContext(statsUiCode, ctx, { filename: STATS_UI_JS_PATH });
   vm.runInContext(code, ctx, { filename: APP_JS_PATH });
   return {
     context: ctx,
@@ -1408,6 +1411,7 @@ export function loadMonitorAppModule({ window, document, disableAutoBoot = true,
     changeNote: ctx.__ContextMonitorChangeNote,
     chartGuides: ctx.__ContextMonitorChartGuides,
     calmSummary: ctx.__ContextMonitorCalmSummary,
+    statsUi: ctx.__ContextMonitorStatsUi,
   };
 }
 

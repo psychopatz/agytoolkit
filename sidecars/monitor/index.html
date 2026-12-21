@@ -6,230 +6,482 @@
   <title>Context Monitor</title>
   <script src="/preload.js"></script>
   <link rel="stylesheet" href="/styles.css?v={{VERSION}}">
+  <link rel="stylesheet" href="/stats.css?v={{VERSION}}">
 </head>
 <body>
-  <main class="shell">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="title-row">
-          <h1 id="conv-title" class="conv-title">Current Conversation</h1>
-          <div class="header-pills">
+  <main id="cm-shell" class="shell">
+    <!-- Unified In-Pane Navigation Tabs -->
+    <nav class="cm-tabbar" role="tablist" aria-label="Context Monitor views">
+      <button
+        id="tab-btn-context"
+        class="cm-tab-btn active"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="cm-tab-context"
+        data-main-tab="context"
+      >
+        Context
+      </button>
+      <button
+        id="tab-btn-usage"
+        class="cm-tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="cm-tab-usage"
+        data-main-tab="usage"
+      >
+        Usage
+      </button>
+    </nav>
+
+    <!-- Tab 1: Live Context & Prompt-Cache Monitor -->
+    <div id="cm-tab-context" class="cm-tab-panel" role="tabpanel" aria-labelledby="tab-btn-context">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="title-row">
+            <h1 id="conv-title" class="conv-title">Current Conversation</h1>
+            <div class="header-pills">
+              <button
+                id="handoff-pill"
+                class="handoff-pill hidden"
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="handoff-popover"
+                title="Handoff to a fresh chat (Instant 0-token or Smart LLM)"
+              >
+                <span>Handoff</span>
+              </button>
+              <button
+                id="notify-toggle-btn"
+                class="notify-toggle-btn hidden"
+                type="button"
+                aria-pressed="true"
+                aria-label="Toggle desktop notifications"
+                title="Desktop notifications &amp; sound: ON (click to mute)"
+              ></button>
+              <button
+                id="budget-pill"
+                class="budget-pill hidden"
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="budget-popover"
+              >
+                <span class="budget-dot" aria-hidden="true"></span>
+                <span id="budget-pill-text">300k warn</span>
+              </button>
+              <button
+                id="update-pill"
+                class="update-pill hidden"
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="update-popover"
+              >
+                <span class="update-dot" aria-hidden="true"></span>
+                <span id="update-pill-text">Update</span>
+              </button>
+              <span id="live-pill" class="live-pill" title="Updates automatically">
+                <span class="dot" aria-hidden="true"></span>
+                <span id="live-text">Live</span>
+              </span>
+            </div>
+          </div>
+          <div class="meta-row">
+            <span id="model-badge" class="badge">—</span>
+            <span id="git-drift-pill" class="git-drift-pill mono hidden"></span>
             <button
-              id="handoff-pill"
-              class="handoff-pill hidden"
+              id="conv-id"
+              class="conv-id-btn mono muted"
               type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-controls="handoff-popover"
-              title="Handoff to a fresh chat (Instant 0-token or Smart LLM)"
-            >
-              <span>Handoff</span>
-            </button>
-            <button
-              id="notify-toggle-btn"
-              class="notify-toggle-btn hidden"
-              type="button"
-              aria-pressed="true"
-              aria-label="Toggle desktop notifications"
-              title="Desktop notifications &amp; sound: ON (click to mute)"
+              title="Click to copy full conversation ID"
             ></button>
-            <button
-              id="budget-pill"
-              class="budget-pill hidden"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-controls="budget-popover"
-            >
-              <span class="budget-dot" aria-hidden="true"></span>
-              <span id="budget-pill-text">300k warn</span>
-            </button>
-            <button
-              id="update-pill"
-              class="update-pill hidden"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              aria-controls="update-popover"
-            >
-              <span class="update-dot" aria-hidden="true"></span>
-              <span id="update-pill-text">Update</span>
-            </button>
-            <span id="live-pill" class="live-pill" title="Updates automatically">
-              <span class="dot" aria-hidden="true"></span>
-              <span id="live-text">Live</span>
-            </span>
           </div>
         </div>
-        <div class="meta-row">
-          <span id="model-badge" class="badge">—</span>
-          <span id="git-drift-pill" class="git-drift-pill mono hidden"></span>
-          <button
-            id="conv-id"
-            class="conv-id-btn mono muted"
-            type="button"
-            title="Click to copy full conversation ID"
-          ></button>
-        </div>
+      </header>
+
+      <section id="empty-state" class="empty-card hidden">
+        <div class="empty-icon">◎</div>
+        <h2 id="empty-heading">Waiting for first reply</h2>
+        <p id="empty-sub">Chat space and fast-memory status will appear automatically as soon as the model responds.</p>
+        <div id="empty-error-detail" class="error-detail hidden"></div>
+      </section>
+
+      <div id="dashboard" class="dashboard hidden">
+        <!-- Early 75% Auto-Compaction Heads-Up Banner -->
+        <section id="heads-up-banner" class="heads-up-banner hidden" role="status">
+          <div class="heads-up-head-row">
+            <div class="heads-up-title">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M8 1.5L14.5 13.5H1.5L8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M8 6V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                <circle cx="8" cy="11.6" r="0.9" fill="currentColor"/>
+              </svg>
+              <span id="heads-up-heading">Getting close to auto-compact</span>
+            </div>
+            <button id="heads-up-compact-btn" class="heads-up-compact-btn" type="button" title="Send /compact to the active conversation">Run /compact</button>
+          </div>
+          <p id="heads-up-copy" class="heads-up-body"></p>
+        </section>
+
+        <!-- 25-Min Cold-Cache Handoff Nudge -->
+        <section id="cold-cache-banner" class="cold-cache-banner hidden" role="status">
+          <div class="cold-cache-row">
+            <span id="cold-cache-copy" class="cold-cache-copy"></span>
+            <button id="cold-cache-handoff-btn" class="cold-cache-btn" type="button">Instant Handoff (0 tok)</button>
+          </div>
+        </section>
+
+        <!-- Unified Calm Summary Card -->
+        <section class="card summary-card">
+          <div class="card-head">
+            <span class="plain-label">Chat space</span>
+            <span id="space-delta" class="small muted"></span>
+          </div>
+          <div class="hero-top-row">
+            <div class="hero-main">
+              <span id="ctx-current" class="big-num">0</span>
+              <button id="ctx-limit" class="limit-btn" type="button" data-tt="ctx-limit">/ 512k full window</button>
+            </div>
+            <span id="ctx-status-pill" class="status-pill ok">Plenty of room</span>
+          </div>
+          <div class="bar-track" aria-label="Full context window usage">
+            <div id="ctx-bar" class="bar-fill" style="width: 0%"></div>
+          </div>
+          <div class="hero-sub-row">
+            <span id="ctx-headroom"></span>
+            <span id="ctx-window-pct" class="mono"></span>
+          </div>
+
+          <div class="memory-divider"></div>
+
+          <div class="memory-tier">
+            <div class="memory-top">
+              <button id="fast-memory-trigger" class="memory-trigger" type="button" data-tt="fast-memory">
+                <span class="plain-label">Fast memory</span>
+                <span id="memory-status-pill" class="status-pill ok">Warm</span>
+              </button>
+              <span id="memory-clock" class="small muted mono"></span>
+            </div>
+            <div class="memory-track" aria-label="Fast memory warmth">
+              <div id="memory-bar" class="memory-fill" style="width: 0%"></div>
+            </div>
+            <div class="memory-foot">
+              <span id="memory-reuse-line"></span>
+              <div class="foot-meta">
+                <span id="stat-turns"></span>
+                <span>·</span>
+                <span id="stat-output"></span>
+                <button id="stat-media-wrap" class="foot-link-btn hidden" type="button" data-tt="media-summary"></button>
+                <button id="stat-helpers-wrap" class="foot-link-btn hidden" type="button" data-tt="helpers"></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Conditional "Why it changed" Note -->
+        <section id="change-note" class="change-note hidden" aria-live="polite">
+          <div id="change-note-title" class="change-note-title"></div>
+          <div id="change-note-body" class="change-note-body"></div>
+        </section>
+
+        <!-- Trend Chart -->
+        <section class="card chart-card">
+          <div class="card-head">
+            <span class="plain-label">How the chat grew</span>
+            <div class="legend-inline">
+              <span class="leg-item"><span class="swatch reused"></span>Reused</span>
+              <span class="leg-item"><span class="swatch fresh"></span>New</span>
+            </div>
+          </div>
+          <div class="chart-stage">
+            <div id="chart-y" class="chart-y" aria-hidden="true">
+              <span id="chart-y-max">0</span>
+              <span id="chart-y-mid">0</span>
+              <span>0</span>
+            </div>
+            <div id="chart-plot" class="chart-plot">
+              <div class="chart-grid" aria-hidden="true">
+                <div class="chart-grid-line"></div>
+                <div class="chart-grid-line"></div>
+                <div class="chart-grid-line"></div>
+              </div>
+              <div id="chart-wrap" class="chart-wrap"></div>
+              <div id="chart-guides" class="chart-guides">
+                <div id="guide-line-heavy" class="guide-line hidden">
+                  <svg preserveAspectRatio="none" viewBox="0 0 100 3" aria-hidden="true">
+                    <line x1="0" y1="1.5" x2="100" y2="1.5" stroke="var(--cm-guide-heavy)" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>
+                  </svg>
+                  <button id="guide-pill-heavy" class="guide-pill heavy" type="button" data-tt="guide-heavy"></button>
+                </div>
+                <div id="guide-line-compact" class="guide-line hidden">
+                  <svg preserveAspectRatio="none" viewBox="0 0 100 3" aria-hidden="true">
+                    <line x1="0" y1="1.5" x2="100" y2="1.5" stroke="var(--cm-guide-compact)" stroke-width="1.5" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
+                  </svg>
+                  <button id="guide-pill-compact" class="guide-pill compact" type="button" data-tt="guide-compact"></button>
+                </div>
+              </div>
+            </div>
+            <div id="chart-axis-x" class="chart-x muted"></div>
+          </div>
+          <div id="chart-guide-strip" class="chart-guide-strip">
+            <button id="guide-key-heavy" class="guide-key hidden" type="button" data-tt="guide-heavy">
+              <svg class="dash-sample" viewBox="0 0 16 2" aria-hidden="true">
+                <line x1="0" y1="1" x2="16" y2="1" stroke="var(--cm-guide-heavy)" stroke-width="2" stroke-dasharray="4 3"/>
+              </svg>
+              <span id="guide-key-heavy-text"></span>
+            </button>
+            <button id="guide-key-compact" class="guide-key hidden" type="button" data-tt="guide-compact">
+              <svg class="dash-sample" viewBox="0 0 16 2" aria-hidden="true">
+                <line x1="0" y1="1" x2="16" y2="1" stroke="var(--cm-guide-compact)" stroke-width="2" stroke-dasharray="2 3"/>
+              </svg>
+              <span id="guide-key-compact-text"></span>
+            </button>
+            <span id="guide-key-unlearned" class="hidden"></span>
+          </div>
+          <div id="chart-advice" class="guide-advice"></div>
+        </section>
+
+        <!-- Recent Replies -->
+        <section class="card steps-card">
+          <div class="card-head steps-card-head">
+            <span class="plain-label">Recent replies <span id="replies-meta" class="replies-meta muted"></span></span>
+            <button id="replies-toggle" class="steps-toggle-btn" type="button" aria-expanded="true" aria-controls="steps-body">Hide</button>
+          </div>
+          <div id="steps-body" class="steps-body">
+            <div id="steps-list" class="steps-list"></div>
+            <button id="steps-toggle" class="steps-toggle-btn steps-more-btn hidden" type="button"></button>
+          </div>
+        </section>
       </div>
-    </header>
-
-    <section id="empty-state" class="empty-card hidden">
-      <div class="empty-icon">◎</div>
-      <h2 id="empty-heading">Waiting for first reply</h2>
-      <p id="empty-sub">Chat space and fast-memory status will appear automatically as soon as the model responds.</p>
-      <div id="empty-error-detail" class="error-detail hidden"></div>
-    </section>
-
-    <div id="dashboard" class="dashboard hidden">
-      <!-- Early 75% Auto-Compaction Heads-Up Banner -->
-      <section id="heads-up-banner" class="heads-up-banner hidden" role="status">
-        <div class="heads-up-head-row">
-          <div class="heads-up-title">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 1.5L14.5 13.5H1.5L8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-              <path d="M8 6V9.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              <circle cx="8" cy="11.6" r="0.9" fill="currentColor"/>
-            </svg>
-            <span id="heads-up-heading">Getting close to auto-compact</span>
-          </div>
-          <button id="heads-up-compact-btn" class="heads-up-compact-btn" type="button" title="Send /compact to the active conversation">Run /compact</button>
-        </div>
-        <p id="heads-up-copy" class="heads-up-body"></p>
-      </section>
-
-      <!-- 25-Min Cold-Cache Handoff Nudge -->
-      <section id="cold-cache-banner" class="cold-cache-banner hidden" role="status">
-        <div class="cold-cache-row">
-          <span id="cold-cache-copy" class="cold-cache-copy"></span>
-          <button id="cold-cache-handoff-btn" class="cold-cache-btn" type="button">Instant Handoff (0 tok)</button>
-        </div>
-      </section>
-
-      <!-- Unified Calm Summary Card -->
-      <section class="card summary-card">
-        <div class="card-head">
-          <span class="plain-label">Chat space</span>
-          <span id="space-delta" class="small muted"></span>
-        </div>
-        <div class="hero-top-row">
-          <div class="hero-main">
-            <span id="ctx-current" class="big-num">0</span>
-            <button id="ctx-limit" class="limit-btn" type="button" data-tt="ctx-limit">/ 512k full window</button>
-          </div>
-          <span id="ctx-status-pill" class="status-pill ok">Plenty of room</span>
-        </div>
-        <div class="bar-track" aria-label="Full context window usage">
-          <div id="ctx-bar" class="bar-fill" style="width: 0%"></div>
-        </div>
-        <div class="hero-sub-row">
-          <span id="ctx-headroom"></span>
-          <span id="ctx-window-pct" class="mono"></span>
-        </div>
-
-        <div class="memory-divider"></div>
-
-        <div class="memory-tier">
-          <div class="memory-top">
-            <button id="fast-memory-trigger" class="memory-trigger" type="button" data-tt="fast-memory">
-              <span class="plain-label">Fast memory</span>
-              <span id="memory-status-pill" class="status-pill ok">Warm</span>
-            </button>
-            <span id="memory-clock" class="small muted mono"></span>
-          </div>
-          <div class="memory-track" aria-label="Fast memory warmth">
-            <div id="memory-bar" class="memory-fill" style="width: 0%"></div>
-          </div>
-          <div class="memory-foot">
-            <span id="memory-reuse-line"></span>
-            <div class="foot-meta">
-              <span id="stat-turns"></span>
-              <span>·</span>
-              <span id="stat-output"></span>
-              <button id="stat-media-wrap" class="foot-link-btn hidden" type="button" data-tt="media-summary"></button>
-              <button id="stat-helpers-wrap" class="foot-link-btn hidden" type="button" data-tt="helpers"></button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Conditional "Why it changed" Note -->
-      <section id="change-note" class="change-note hidden" aria-live="polite">
-        <div id="change-note-title" class="change-note-title"></div>
-        <div id="change-note-body" class="change-note-body"></div>
-      </section>
-
-      <!-- Trend Chart -->
-      <section class="card chart-card">
-        <div class="card-head">
-          <span class="plain-label">How the chat grew</span>
-          <div class="legend-inline">
-            <span class="leg-item"><span class="swatch reused"></span>Reused</span>
-            <span class="leg-item"><span class="swatch fresh"></span>New</span>
-          </div>
-        </div>
-        <div class="chart-stage">
-          <div id="chart-y" class="chart-y" aria-hidden="true">
-            <span id="chart-y-max">0</span>
-            <span id="chart-y-mid">0</span>
-            <span>0</span>
-          </div>
-          <div id="chart-plot" class="chart-plot">
-            <div class="chart-grid" aria-hidden="true">
-              <div class="chart-grid-line"></div>
-              <div class="chart-grid-line"></div>
-              <div class="chart-grid-line"></div>
-            </div>
-            <div id="chart-wrap" class="chart-wrap"></div>
-            <div id="chart-guides" class="chart-guides">
-              <div id="guide-line-heavy" class="guide-line hidden">
-                <svg preserveAspectRatio="none" viewBox="0 0 100 3" aria-hidden="true">
-                  <line x1="0" y1="1.5" x2="100" y2="1.5" stroke="var(--cm-guide-heavy)" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"/>
-                </svg>
-                <button id="guide-pill-heavy" class="guide-pill heavy" type="button" data-tt="guide-heavy"></button>
-              </div>
-              <div id="guide-line-compact" class="guide-line hidden">
-                <svg preserveAspectRatio="none" viewBox="0 0 100 3" aria-hidden="true">
-                  <line x1="0" y1="1.5" x2="100" y2="1.5" stroke="var(--cm-guide-compact)" stroke-width="1.5" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
-                </svg>
-                <button id="guide-pill-compact" class="guide-pill compact" type="button" data-tt="guide-compact"></button>
-              </div>
-            </div>
-          </div>
-          <div id="chart-axis-x" class="chart-x muted"></div>
-        </div>
-        <div id="chart-guide-strip" class="chart-guide-strip">
-          <button id="guide-key-heavy" class="guide-key hidden" type="button" data-tt="guide-heavy">
-            <svg class="dash-sample" viewBox="0 0 16 2" aria-hidden="true">
-              <line x1="0" y1="1" x2="16" y2="1" stroke="var(--cm-guide-heavy)" stroke-width="2" stroke-dasharray="4 3"/>
-            </svg>
-            <span id="guide-key-heavy-text"></span>
-          </button>
-          <button id="guide-key-compact" class="guide-key hidden" type="button" data-tt="guide-compact">
-            <svg class="dash-sample" viewBox="0 0 16 2" aria-hidden="true">
-              <line x1="0" y1="1" x2="16" y2="1" stroke="var(--cm-guide-compact)" stroke-width="2" stroke-dasharray="2 3"/>
-            </svg>
-            <span id="guide-key-compact-text"></span>
-          </button>
-          <span id="guide-key-unlearned" class="hidden"></span>
-        </div>
-        <div id="chart-advice" class="guide-advice"></div>
-      </section>
-
-      <!-- Recent Replies -->
-      <section class="card steps-card">
-        <div class="card-head steps-card-head">
-          <span class="plain-label">Recent replies <span id="replies-meta" class="replies-meta muted"></span></span>
-          <button id="replies-toggle" class="steps-toggle-btn" type="button" aria-expanded="true" aria-controls="steps-body">Hide</button>
-        </div>
-        <div id="steps-body" class="steps-body">
-          <div id="steps-list" class="steps-list"></div>
-          <button id="steps-toggle" class="steps-toggle-btn steps-more-btn hidden" type="button"></button>
-        </div>
-      </section>
     </div>
 
-    <!-- Compact Circular Quota Ring Footer -->
+    <!-- Tab 2: In-Depth Local Usage Statistics (lazy-loaded on click) -->
+    <div id="cm-tab-usage" class="cm-tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-usage">
+      <header class="stats-header">
+        <div class="stats-brand">
+          <span class="stats-brand-icon" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <rect x="2" y="9" width="2.6" height="5" rx="1" fill="currentColor" opacity="0.65"/>
+              <rect x="6.7" y="5.5" width="2.6" height="8.5" rx="1" fill="currentColor" opacity="0.85"/>
+              <rect x="11.4" y="2" width="2.6" height="12" rx="1" fill="currentColor"/>
+            </svg>
+          </span>
+          <div class="stats-brand-text">
+            <h2 class="stats-title">Usage Statistics</h2>
+            <span id="stats-updated" class="small muted">Click to scan local history…</span>
+          </div>
+        </div>
+
+        <div class="stats-header-actions">
+          <div class="segmented" role="group" aria-label="Currency">
+            <button type="button" class="seg-btn" data-currency="USD" title="US Dollar">$</button>
+            <button type="button" class="seg-btn" data-currency="PHP" title="Philippine Peso">₱</button>
+            <button type="button" class="seg-btn" data-currency="EUR" title="Euro">€</button>
+          </div>
+          <button id="stats-refresh-btn" class="icon-action-btn" type="button" title="Refresh local usage scan" aria-label="Refresh usage statistics">
+            <span class="refresh-glyph" aria-hidden="true">↻</span>
+          </button>
+        </div>
+      </header>
+
+      <section class="stats-filters" aria-label="Usage filters">
+        <div class="range-bar" role="group" aria-label="Time range">
+          <button type="button" class="range-btn" data-range="5h" title="Rolling 5-hour quota window">5h</button>
+          <button type="button" class="range-btn" data-range="today">Today</button>
+          <button type="button" class="range-btn" data-range="7d">7d</button>
+          <button type="button" class="range-btn" data-range="30d">30d</button>
+          <button type="button" class="range-btn" data-range="90d">90d</button>
+          <button type="button" class="range-btn" data-range="all">All</button>
+          <button type="button" class="range-btn" data-range="custom">Custom</button>
+        </div>
+
+        <div class="project-bar">
+          <select id="stats-project-select" class="project-select" aria-label="Filter by project">
+            <option value="all">All projects</option>
+          </select>
+          <button id="stats-this-project-btn" class="quick-filter-btn hidden" type="button" title="Toggle filter to active conversation's workspace">
+            This project
+          </button>
+        </div>
+
+        <div id="stats-custom-dates" class="custom-dates hidden">
+          <label class="date-field">
+            <span class="small muted">From</span>
+            <input id="stats-start-date" type="date" class="date-input">
+          </label>
+          <label class="date-field">
+            <span class="small muted">To</span>
+            <input id="stats-end-date" type="date" class="date-input">
+          </label>
+          <button id="stats-apply-dates" class="apply-dates-btn" type="button">Apply</button>
+        </div>
+      </section>
+
+      <section id="stats-scan-banner" class="scan-banner hidden" role="status">
+        <span class="scan-spinner" aria-hidden="true"></span>
+        <span id="stats-scan-text">Scanning local Antigravity history…</span>
+      </section>
+
+      <section id="stats-error-banner" class="error-banner hidden" role="alert"></section>
+
+      <div id="stats-content" class="stats-content hidden">
+        <!-- KPI Summary Grid -->
+        <section class="kpi-grid" aria-label="Usage summary">
+          <article class="card kpi-card">
+            <div class="kpi-label">Sessions</div>
+            <div id="kpi-sessions" class="kpi-value">0</div>
+            <div id="kpi-sessions-sub" class="kpi-sub muted"></div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Prompts</div>
+            <div id="kpi-prompts" class="kpi-value">0</div>
+            <div id="kpi-prompts-sub" class="kpi-sub muted"></div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Tokens</div>
+            <div id="kpi-tokens" class="kpi-value">0</div>
+            <div id="kpi-tokens-sub" class="kpi-sub muted"></div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-label">Cost</span>
+              <span class="est-pill" title="Offline public API-rate estimate, not Antigravity billing">API est.</span>
+            </div>
+            <div id="kpi-cost" class="kpi-value">$0.00</div>
+            <div id="kpi-cost-sub" class="kpi-sub muted"></div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-head">
+              <span class="kpi-label">Saved by cache</span>
+              <span id="kpi-savings-pct" class="savings-pill">0%</span>
+            </div>
+            <div id="kpi-savings" class="kpi-value savings-accent">$0.00</div>
+            <div id="kpi-savings-sub" class="kpi-sub muted"></div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Active days</div>
+            <div id="kpi-active-days" class="kpi-value">0</div>
+            <div id="kpi-streak-sub" class="kpi-sub muted"></div>
+          </article>
+        </section>
+
+        <!-- Activity Bar Chart -->
+        <section class="card activity-card">
+          <div class="card-head">
+            <div>
+              <span id="activity-title" class="plain-label">Daily activity</span>
+              <span id="activity-subtitle" class="small muted activity-sub"></span>
+            </div>
+            <div class="segmented" role="group" aria-label="Activity metric">
+              <button type="button" class="seg-btn" data-metric="steps">Steps</button>
+              <button type="button" class="seg-btn" data-metric="tokens">Tokens</button>
+              <button type="button" class="seg-btn" data-metric="cost">Cost</button>
+            </div>
+          </div>
+          <div class="activity-stage">
+            <div class="activity-y muted mono" aria-hidden="true">
+              <span id="act-y-max">0</span>
+              <span id="act-y-mid">0</span>
+              <span>0</span>
+            </div>
+            <div class="activity-plot">
+              <div class="activity-grid" aria-hidden="true">
+                <div class="activity-grid-line"></div>
+                <div class="activity-grid-line"></div>
+                <div class="activity-grid-line"></div>
+              </div>
+              <div id="activity-bars" class="activity-bars"></div>
+            </div>
+            <div id="activity-x" class="activity-x muted mono"></div>
+          </div>
+        </section>
+
+        <!-- Token Composition -->
+        <section class="card composition-card">
+          <div class="card-head">
+            <span class="plain-label">Token composition</span>
+            <span id="comp-total-label" class="small muted mono"></span>
+          </div>
+          <div id="comp-track" class="comp-track" aria-label="Token composition bar"></div>
+          <div id="comp-legend" class="comp-legend"></div>
+        </section>
+
+        <!-- Efficiency Grid -->
+        <section class="efficiency-section">
+          <div class="section-label">Efficiency</div>
+          <div class="kpi-grid efficiency-grid">
+            <article class="card kpi-card">
+              <div class="kpi-label">Cache hit rate</div>
+              <div id="eff-cache-hit" class="kpi-value">0%</div>
+              <div class="kpi-sub muted">Reused prompt input</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-label">Cost / session</div>
+              <div id="eff-cost-session" class="kpi-value">$0.00</div>
+              <div id="eff-tokens-session" class="kpi-sub muted"></div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-label">Cost / 1M tokens</div>
+              <div id="eff-cost-million" class="kpi-value">$0.00</div>
+              <div class="kpi-sub muted">Blended API est.</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-label">Steps / session</div>
+              <div id="eff-steps-session" class="kpi-value">0</div>
+              <div id="eff-prompts-session" class="kpi-sub muted"></div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-label">Reasoning share</div>
+              <div id="eff-reasoning-share" class="kpi-value">0%</div>
+              <div id="eff-reasoning-sub" class="kpi-sub muted"></div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-label">Speed</div>
+              <div id="eff-speed-tps" class="kpi-value">—</div>
+              <div id="eff-speed-ttft" class="kpi-sub muted"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Breakdowns: Models / Projects / Sessions -->
+        <section class="card breakdown-card">
+          <div class="breakdown-head">
+            <div class="segmented" role="tablist" aria-label="Breakdown view">
+              <button type="button" class="seg-btn" role="tab" data-stats-tab="models">Models</button>
+              <button type="button" class="seg-btn" role="tab" data-stats-tab="projects">Projects</button>
+              <button type="button" class="seg-btn" role="tab" data-stats-tab="sessions">Sessions</button>
+            </div>
+            <div class="segmented" role="group" aria-label="Sort by">
+              <button type="button" class="seg-btn" data-sort="tokens">Tokens</button>
+              <button type="button" class="seg-btn" data-sort="cost">Cost</button>
+            </div>
+          </div>
+          <div id="breakdown-list" class="breakdown-list"></div>
+        </section>
+      </div>
+
+      <section id="stats-empty" class="empty-card hidden">
+        <div class="empty-icon">◎</div>
+        <h2>No usage data in this range</h2>
+        <p>Try selecting a wider time range or switching back to All projects.</p>
+      </section>
+
+      <div class="stats-footer muted small">
+        <div class="stats-footer-top">
+          <span id="stats-footer-meta">100% local · read-only</span>
+          <span id="stats-footer-scan" class="mono"></span>
+        </div>
+        <div class="stats-footer-note">
+          API est. and Cache Savings use approximate offline public provider rates (editable in <code>stats-pricing.json</code>) — not actual Antigravity billing.
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Circular Quota Ring Footer (shared across both tabs) -->
     <section id="quota-card" class="quota-footer hidden" aria-label="Account quota">
       <div id="quota-body" class="quota-ring-strip"></div>
       <button id="quota-refresh-btn" class="quota-refresh-icon" type="button" title="Refresh account quota" aria-label="Refresh account quota">↻</button>
@@ -242,6 +494,7 @@
   </main>
 
   <div id="cm-tooltip" class="cm-tooltip hidden" role="tooltip"></div>
+  <div id="stats-tooltip" class="cm-tooltip hidden" role="tooltip"></div>
   <section
     id="update-popover"
     class="update-popover hidden"
@@ -269,6 +522,7 @@
   <script src="/change-note.js?v={{VERSION}}"></script>
   <script src="/chart-guides.js?v={{VERSION}}"></script>
   <script src="/calm-summary.js?v={{VERSION}}"></script>
+  <script src="/stats-ui.js?v={{VERSION}}"></script>
   <script src="/app.js?v={{VERSION}}"></script>
 </body>
 </html>

@@ -93,6 +93,10 @@
       'cockpitUi' in env
         ? env.cockpitUi
         : win.__ContextMonitorCockpitUi ?? globalThis.__ContextMonitorCockpitUi ?? null;
+    const statsMod =
+      'statsUi' in env
+        ? env.statsUi
+        : win.__ContextMonitorStatsUi ?? globalThis.__ContextMonitorStatsUi ?? null;
 
     const $ = (id) => doc.getElementById(id);
     const params = new SearchParams(loc?.search || '');
@@ -118,6 +122,7 @@
     let reconcilingDom = false;
     let repliesOpen = true;
     let showAllSteps = false;
+    let activeMainTab = 'context';
     let copyTimer = 0;
     let highlightTimer = 0;
     let freshnessTimer = 0;
@@ -206,7 +211,55 @@
         })
       : null;
 
-    // Keyed minimal-move DOM reconciliation: removes obsolete children first and only
+    const statsUi = statsMod?.createStatsUi
+      ? statsMod.createStatsUi({
+          window: win,
+          document: doc,
+          rootEl: $('cm-tab-usage'),
+          getFetch: () => (win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn),
+          getConvId,
+          setTimeout: setT,
+          clearTimeout: clearT,
+          now,
+        })
+      : null;
+
+    function switchMainTab(nextTab) {
+      const target = nextTab === 'usage' ? 'usage' : 'context';
+      if (target === activeMainTab) return;
+      activeMainTab = target;
+      const isUsage = target === 'usage';
+
+      $('cm-tab-context')?.classList.toggle('hidden', isUsage);
+      $('cm-tab-usage')?.classList.toggle('hidden', !isUsage);
+      $('cm-shell')?.classList.toggle('is-usage-wide', isUsage);
+
+      const ctxBtn = $('tab-btn-context');
+      const useBtn = $('tab-btn-usage');
+      ctxBtn?.classList.toggle('active', !isUsage);
+      ctxBtn?.setAttribute('aria-selected', String(!isUsage));
+      useBtn?.classList.toggle('active', isUsage);
+      useBtn?.setAttribute('aria-selected', String(isUsage));
+
+      if (isUsage) {
+        hideTooltip();
+        updaterUi?.close?.(false);
+        budgetUi?.close?.(false);
+        cockpitUi?.close?.(false);
+        statsUi?.activate?.();
+      } else {
+        statsUi?.deactivate?.();
+        renderFreshness();
+      }
+    }
+
+    function onTabBtnContextClick() {
+      switchMainTab('context');
+    }
+
+    function onTabBtnUsageClick() {
+      switchMainTab('usage');
+    }
     // calls insertBefore when a child is out of position, preserving hover and focus.
     function reconcileChildren(parent, items, getKey, createNode, updateNode) {
       if (!parent) return;
@@ -1361,8 +1414,12 @@
     const chartWrapEl = $('chart-wrap');
     const repliesToggleEl = $('replies-toggle');
     const stepsToggleEl = $('steps-toggle');
+    const tabBtnContextEl = $('tab-btn-context');
+    const tabBtnUsageEl = $('tab-btn-usage');
 
     convBtnEl?.addEventListener('click', copyConvId);
+    tabBtnContextEl?.addEventListener('click', onTabBtnContextClick);
+    tabBtnUsageEl?.addEventListener('click', onTabBtnUsageClick);
     doc.addEventListener('pointerover', onPointerOver);
     doc.addEventListener('pointermove', onPointerMove);
     doc.addEventListener('pointerout', onPointerOut);
@@ -1406,6 +1463,8 @@
       themeObserver = null;
 
       convBtnEl?.removeEventListener('click', copyConvId);
+      tabBtnContextEl?.removeEventListener('click', onTabBtnContextClick);
+      tabBtnUsageEl?.removeEventListener('click', onTabBtnUsageClick);
       doc.removeEventListener('pointerover', onPointerOver);
       doc.removeEventListener('pointermove', onPointerMove);
       doc.removeEventListener('pointerout', onPointerOut);
@@ -1423,6 +1482,7 @@
       updaterUi?.destroy?.();
       budgetUi?.destroy?.();
       cockpitUi?.destroy?.();
+      statsUi?.destroy?.();
       hideTooltip();
     }
 
@@ -1438,6 +1498,7 @@
       jumpToStep,
       setLinkedBar,
       syncTheme,
+      switchMainTab,
       destroy,
       helpers,
     };
