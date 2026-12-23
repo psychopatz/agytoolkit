@@ -336,14 +336,13 @@
     return { billedEq, uncachedEq, savedEq, effectiveSavePct, cacheWeight, outputWeight };
   }
 
-  function fmtQuotaPct(val, { allowSubPercent = true } = {}) {
+  function fmtQuotaPct(val, { decimals = 1, allowSubPercent = true } = {}) {
     const n = Number(val);
-    if (!Number.isFinite(n) || n < 0) return '0%';
-    if (n === 0) return '0%';
-    if (n >= 10) return `${Math.round(n)}%`;
-    if (n >= 1) return `${Number(n.toFixed(1))}%`;
-    if (!allowSubPercent) return '<1%';
-    if (n >= 0.1) return `${n.toFixed(1)}%`;
+    if (!Number.isFinite(n) || n <= 0) return '0%';
+    if (n >= 100) return '100%';
+    const minStep = decimals >= 2 ? 0.01 : 0.1;
+    if (n >= minStep) return `${n.toFixed(decimals)}%`;
+    if (!allowSubPercent) return `<${minStep}%`;
     if (n >= 0.01) return `${n.toFixed(2)}%`;
     return '<0.01%';
   }
@@ -404,14 +403,14 @@
     // decreasing coherently toward the live Account Quota bars above.
     const fiveHPart =
       qt.rem5hPct !== null
-        ? `5h ${fmtQuotaPct(qt.rem5hPct, { allowSubPercent: false })}${
-            qt.step5hPct >= 0.5 ? ` (-${fmtQuotaPct(qt.step5hPct)})` : ''
+        ? `5h ${fmtQuotaPct(qt.rem5hPct, { decimals: 1, allowSubPercent: false })}${
+            qt.step5hPct >= 0.5 ? ` (-${fmtQuotaPct(qt.step5hPct, { decimals: 1 })})` : ''
           }`
-        : `5h -${fmtQuotaPct(qt.cum5hPct)}`;
+        : `5h -${fmtQuotaPct(qt.cum5hPct, { decimals: 1 })}`;
     const wkPart =
       qt.remWeeklyPct !== null
-        ? `Weekly ${fmtQuotaPct(qt.remWeeklyPct)}`
-        : `Weekly -${fmtQuotaPct(qt.cumWeeklyPct)}`;
+        ? `Weekly ${fmtQuotaPct(qt.remWeeklyPct, { decimals: 2 })}`
+        : `Weekly -${fmtQuotaPct(qt.cumWeeklyPct, { decimals: 2 })}`;
 
     return {
       text: `${fiveHPart} · ${wkPart}${hit < 30 && totalCtx >= 20_000 ? ' · cold' : ''}`,
@@ -422,7 +421,7 @@
   function formatStepMetrics(s) {
     const hit = Number(s?.cacheHitPct) || 0;
     const qt = resolveStepQuotaTrace(s);
-    const impact = ` · -${fmtQuotaPct(qt.step5hPct)} 5h · -${fmtQuotaPct(qt.stepWeeklyPct)} weekly`;
+    const impact = ` · -${fmtQuotaPct(qt.step5hPct, { decimals: 2 })} 5h · -${fmtQuotaPct(qt.stepWeeklyPct, { decimals: 2 })} weekly`;
     return {
       reused: `${fmtGuideTokens(s?.cacheReadTokens)} reused (${hit.toFixed(0)}%)`,
       fresh: ` · ${fmtGuideTokens(s?.freshTokens)} new`,
@@ -434,8 +433,8 @@
     const totalCount = snap?.modelSteps || (Array.isArray(snap?.steps) ? snap.steps.length : 0);
     const qb = snap?.quotaBurn;
     if (qb && typeof qb.session5hPct === 'number' && typeof qb.sessionWeeklyPct === 'number') {
-      const p5 = `${qb.fiveHCalibrated ? '' : '~'}${fmtQuotaPct(qb.session5hPct)}`;
-      const pw = `${qb.weeklyCalibrated ? '' : '~'}${fmtQuotaPct(qb.sessionWeeklyPct)}`;
+      const p5 = `${qb.fiveHCalibrated ? '' : '~'}${fmtQuotaPct(qb.session5hPct, { decimals: 1 })}`;
+      const pw = `${qb.weeklyCalibrated ? '' : '~'}${fmtQuotaPct(qb.sessionWeeklyPct, { decimals: 2 })}`;
       return `(${totalCount} · 5h ${p5} · Weekly ${pw})`;
     }
     return `(${totalCount})`;
@@ -681,20 +680,20 @@
     const cumCost = fmtBurnCurrency(s.cumulativeCostUsd, burnCurrency);
     const rem5hRow =
       qt.rem5hPct !== null
-        ? `<div class="tt-row"><span class="tt-k">5-hour left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.rem5hPct, { allowSubPercent: false })}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
+        ? `<div class="tt-row"><span class="tt-k">5-hour left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.rem5hPct, { decimals: 1, allowSubPercent: false })}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
         : '';
     const remWkRow =
       qt.remWeeklyPct !== null
-        ? `<div class="tt-row"><span class="tt-k">Weekly left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.remWeeklyPct)}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
+        ? `<div class="tt-row"><span class="tt-k">Weekly left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.remWeeklyPct, { decimals: 2 })}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
         : '';
     const calNote =
       qt.fiveHCalibrated || qt.weeklyCalibrated
         ? 'Calibrated against your live Antigravity 5-hour / Weekly quota.'
         : 'Estimated from model weights — auto-calibrates once your live quota moves.';
-    return `<div class="tt-head"><span>Reply #${s.turnNum} Quota Impact</span><span>-${fmtQuotaPct(qt.step5hPct)} 5h · -${fmtQuotaPct(qt.stepWeeklyPct)} weekly</span></div>` +
+    return `<div class="tt-head"><span>Reply #${s.turnNum} Quota Impact</span><span>-${fmtQuotaPct(qt.step5hPct, { decimals: 2 })} 5h · -${fmtQuotaPct(qt.stepWeeklyPct, { decimals: 2 })} weekly</span></div>` +
       rem5hRow +
       remWkRow +
-      `<div class="tt-row"><span class="tt-k">Chat total through #${s.turnNum}</span><span class="tt-v">5h ${fmtQuotaPct(qt.cum5hPct)} · Weekly ${fmtQuotaPct(qt.cumWeeklyPct)}${cumCost ? ` (${esc(cumCost)})` : ''}</span></div>` +
+      `<div class="tt-row"><span class="tt-k">Chat total through #${s.turnNum}</span><span class="tt-v">5h ${fmtQuotaPct(qt.cum5hPct, { decimals: 1 })} · Weekly ${fmtQuotaPct(qt.cumWeeklyPct, { decimals: 2 })}${cumCost ? ` (${esc(cumCost)})` : ''}</span></div>` +
       `<div class="tt-row"><span class="tt-k"><span class="sub-dot reused"></span>Cached (${hit.toFixed(1)}%)</span><span class="tt-v">${fmtExact(s.cacheReadTokens)}</span></div>` +
       `<div class="tt-row"><span class="tt-k"><span class="sub-dot fresh"></span>New + reply</span><span class="tt-v">${fmtExact(s.freshTokens)} new · ${fmtExact(s.outputTokens)} out${stepCost ? ` · ${esc(stepCost)}` : ''}</span></div>` +
       `<div class="tt-note">${esc(calNote)}</div>`;

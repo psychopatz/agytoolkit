@@ -515,6 +515,25 @@ test('plain-English tooltips render all EXPERIENCE.md triggers and copy cleanly'
     assert.ok(tip.innerHTML.includes('Reply #2 Quota Impact'));
     assert.ok(tip.innerHTML.includes('Chat total through #2'));
 
+    // Verify 1-decimal 5h and 2-decimal Weekly precision so adjacent warm replies visibly step
+    const { calmSummary } = loadMonitorAppModule({
+      window: dom.window,
+      document: dom.document,
+      disableAutoBoot: true,
+    });
+    const b1 = calmSummary.formatHitBadge({
+      cacheHitPct: 99,
+      totalContext: 308_000,
+      quotaTrace: { step5hPct: 0.21, stepWeeklyPct: 0.04, cum5hPct: 16.3, cumWeeklyPct: 4.97, rem5hPct: 95.21, remWeeklyPct: null },
+    });
+    const b2 = calmSummary.formatHitBadge({
+      cacheHitPct: 99,
+      totalContext: 309_000,
+      quotaTrace: { step5hPct: 0.21, stepWeeklyPct: 0.04, cum5hPct: 16.52, cumWeeklyPct: 5.0, rem5hPct: 95.0, remWeeklyPct: null },
+    });
+    assert.equal(b1.text, '5h 95.2% · Weekly -4.97%');
+    assert.equal(b2.text, '5h 95.0% · Weekly -5.00%');
+
     dispatchPointer(doc.querySelector('[data-tt="media"][data-turn="2"]'), 'pointerover', { clientX: 50, clientY: 500 });
     assert.ok(tip.innerHTML.includes('Reply #2 Media'));
 
