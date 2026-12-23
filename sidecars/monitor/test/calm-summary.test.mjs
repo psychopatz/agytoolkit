@@ -533,6 +533,30 @@ test('plain-English tooltips render all EXPERIENCE.md triggers and copy cleanly'
     });
     assert.equal(b1.text, '5h 95.2% · Weekly -4.97%');
     assert.equal(b2.text, '5h 95.0% · Weekly -5.00%');
+    assert.equal(b2.cls, 'hit-badge ok');
+    assert.equal(b2.fiveHTier, 'ok');
+    assert.equal(b2.weeklyTier, 'ok');
+
+    // Verify Account Quota 4-tier color coding (>60 ok green, 31-60 mid yellow, 16-30 warn orange, <=15 error red)
+    const bMixed = calmSummary.formatHitBadge({
+      cacheHitPct: 99,
+      totalContext: 300_000,
+      quotaTrace: { step5hPct: 0.2, stepWeeklyPct: 0.04, cum5hPct: 10, cumWeeklyPct: 90, rem5hPct: 95, remWeeklyPct: 10 },
+    });
+    assert.equal(bMixed.fiveHTier, 'ok');
+    assert.equal(bMixed.weeklyTier, 'error');
+    assert.equal(bMixed.cls, 'hit-badge error is-mixed');
+    assert.ok(bMixed.html.includes('class="hit-seg is-ok"'));
+    assert.ok(bMixed.html.includes('class="hit-seg is-error"'));
+
+    const bMidWarn = calmSummary.formatHitBadge({
+      cacheHitPct: 99,
+      totalContext: 300_000,
+      quotaTrace: { step5hPct: 0.2, stepWeeklyPct: 0.04, cum5hPct: 50, cumWeeklyPct: 75, rem5hPct: 45, remWeeklyPct: 22 },
+    });
+    assert.equal(bMidWarn.fiveHTier, 'mid');
+    assert.equal(bMidWarn.weeklyTier, 'warn');
+    assert.equal(bMidWarn.cls, 'hit-badge warn is-mixed');
 
     dispatchPointer(doc.querySelector('[data-tt="media"][data-turn="2"]'), 'pointerover', { clientX: 50, clientY: 500 });
     assert.ok(tip.innerHTML.includes('Reply #2 Media'));

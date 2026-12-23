@@ -391,16 +391,46 @@
     };
   }
 
+  function quotaThemeTier(remainingPct) {
+    const rem = Number(remainingPct);
+    if (!Number.isFinite(rem)) return 'ok';
+    if (rem <= 15) return 'error';
+    if (rem <= 30) return 'warn';
+    if (rem <= 60) return 'mid';
+    return 'ok';
+  }
+
+  const TIER_SEVERITY = Object.freeze({ ok: 0, mid: 1, warn: 2, error: 3 });
+
+  function worstQuotaTier(...tiers) {
+    let best = 'ok';
+    let bestRank = 0;
+    for (const t of tiers) {
+      const rank = TIER_SEVERITY[t] ?? 0;
+      if (rank > bestRank) {
+        best = t;
+        bestRank = rank;
+      }
+    }
+    return best;
+  }
+
   function formatHitBadge(s) {
     const hit = Number(s?.cacheHitPct) || 0;
     const totalCtx = Number(s?.totalContext) || 0;
     const qt = resolveStepQuotaTrace(s);
-    const isCold = (hit < 30 && totalCtx >= 20_000) || qt.step5hPct >= 2.0;
-    const isWarn = !isCold && (qt.step5hPct >= 0.4 || hit < 70);
-    const tier = isCold ? 'cold' : isWarn ? 'warn' : 'ok';
+    const isCold = hit < 30 && totalCtx >= 20_000;
 
-    // When reply is inside the active window (or live stamped), show remaining 5h / Weekly %
-    // decreasing coherently toward the live Account Quota bars above.
+    // Color-code each segment with the exact same 4-tier Account Quota ramp:
+    // >60% left (ok green), 31-60% (mid yellow), 16-30% (warn orange), <=15% (error red).
+    const fiveHRemEq = qt.rem5hPct !== null ? qt.rem5hPct : Math.max(0, 100 - qt.cum5hPct);
+    const weeklyRemEq =
+      qt.remWeeklyPct !== null ? qt.remWeeklyPct : Math.max(0, 100 - qt.cumWeeklyPct);
+    const fiveHTier = quotaThemeTier(fiveHRemEq);
+    const weeklyTier = quotaThemeTier(weeklyRemEq);
+    const worstTier = worstQuotaTier(fiveHTier, weeklyTier, isCold ? 'error' : 'ok');
+    const isMixed = fiveHTier !== weeklyTier || (isCold && (fiveHTier !== 'error' || weeklyTier !== 'error'));
+
     const fiveHPart =
       qt.rem5hPct !== null
         ? `5h ${fmtQuotaPct(qt.rem5hPct, { decimals: 1, allowSubPercent: false })}${
@@ -412,9 +442,19 @@
         ? `Weekly ${fmtQuotaPct(qt.remWeeklyPct, { decimals: 2 })}`
         : `Weekly -${fmtQuotaPct(qt.cumWeeklyPct, { decimals: 2 })}`;
 
+    const text = `${fiveHPart} · ${wkPart}${isCold ? ' · cold' : ''}`;
+    const html =
+      `<span class="hit-seg is-${fiveHTier}">${esc(fiveHPart)}</span>` +
+      '<span class="hit-sep"> · </span>' +
+      `<span class="hit-seg is-${weeklyTier}">${esc(wkPart)}</span>` +
+      (isCold ? '<span class="hit-sep"> · </span><span class="hit-seg is-error">cold</span>' : '');
+
     return {
-      text: `${fiveHPart} · ${wkPart}${hit < 30 && totalCtx >= 20_000 ? ' · cold' : ''}`,
-      cls: `hit-badge ${tier}`,
+      text,
+      html,
+      cls: `hit-badge ${worstTier}${isMixed ? ' is-mixed' : ''}`,
+      fiveHTier,
+      weeklyTier,
     };
   }
 
@@ -435,9 +475,17 @@
     if (qb && typeof qb.session5hPct === 'number' && typeof qb.sessionWeeklyPct === 'number') {
       const p5 = `${qb.fiveHCalibrated ? '' : '~'}${fmtQuotaPct(qb.session5hPct, { decimals: 1 })}`;
       const pw = `${qb.weeklyCalibrated ? '' : '~'}${fmtQuotaPct(qb.sessionWeeklyPct, { decimals: 2 })}`;
-      return `(${totalCount} · 5h ${p5} · Weekly ${pw})`;
+      const t5 = quotaThemeTier(Math.max(0, 100 - qb.session5hPct));
+      const tw = quotaThemeTier(Math.max(0, 100 - qb.sessionWeeklyPct));
+      const text = `(${totalCount} · 5h ${p5} · Weekly ${pw})`;
+      const html =
+        `(${esc(totalCount)} · ` +
+        `<span class="hit-seg is-${t5}">5h ${esc(p5)}</span> · ` +
+        `<span class="hit-seg is-${tw}">Weekly ${esc(pw)}</span>)`;
+      return { text, html };
     }
-    return `(${totalCount})`;
+    const text = `(${totalCount})`;
+    return { text, html: esc(text) };
   }
 
   function buildStepChips(s) {

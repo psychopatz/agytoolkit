@@ -34,8 +34,10 @@
 
   --cm-quota-mid: #ca8a04;
   --cm-quota-mid-text: #a16207;
+  --cm-quota-mid-bg: #fef9c3;
   --cm-quota-low: #ea580c;
   --cm-quota-low-text: #c2410c;
+  --cm-quota-low-bg: #ffedd5;
 
   --cm-focus-ring: #1d4ed8;
   --cm-font: var(--font-family, "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
@@ -78,8 +80,10 @@
 
   --cm-quota-mid: #facc15;
   --cm-quota-mid-text: #fde047;
+  --cm-quota-mid-bg: #2e2912;
   --cm-quota-low: #fb923c;
   --cm-quota-low-text: #fdba74;
+  --cm-quota-low-bg: #2f1f14;
 
   --cm-focus-ring: #60a5fa;
 }
@@ -2251,11 +2255,14 @@ body {
 }
 
 .hit-badge {
+  display: inline-flex;
+  align-items: center;
   font-family: var(--cm-mono);
   font-size: 11px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 6px;
+  border: 1px solid transparent;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
@@ -2267,14 +2274,58 @@ body {
   color: var(--cm-reused-text);
 }
 
-.hit-badge.warn {
-  background: var(--cm-guide-heavy-bg);
-  color: var(--cm-guide-heavy-text);
+.hit-badge.mid {
+  background: var(--cm-quota-mid-bg);
+  color: var(--cm-quota-mid-text);
 }
 
+.hit-badge.warn {
+  background: var(--cm-quota-low-bg);
+  color: var(--cm-quota-low-text);
+}
+
+.hit-badge.error,
 .hit-badge.cold {
-  background: var(--cm-fresh-input-tint);
-  color: var(--cm-fresh-input-text);
+  background: var(--cm-status-error-bg);
+  color: var(--cm-status-error-text);
+}
+
+.hit-badge.is-mixed {
+  background: var(--cm-surface-card);
+  border-color: var(--cm-border-subtle);
+}
+
+.hit-badge.is-mixed.mid {
+  border-color: var(--cm-quota-mid);
+}
+
+.hit-badge.is-mixed.warn {
+  border-color: var(--cm-quota-low);
+}
+
+.hit-badge.is-mixed.error {
+  border-color: var(--cm-status-error-border);
+}
+
+.hit-sep {
+  color: var(--cm-ink-muted);
+  opacity: 0.7;
+}
+
+.hit-seg.is-ok {
+  color: var(--cm-reused-text);
+}
+
+.hit-seg.is-mid {
+  color: var(--cm-quota-mid-text);
+}
+
+.hit-seg.is-warn {
+  color: var(--cm-quota-low-text);
+}
+
+.hit-seg.is-error {
+  color: var(--cm-status-error-text);
 }
 
 .hit-badge:focus-visible,

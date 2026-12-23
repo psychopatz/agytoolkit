@@ -1079,7 +1079,11 @@
         : { text: `${(Number(s.cacheHitPct) || 0).toFixed(0)}% reused`, cls: 'hit-badge cold' };
       if (parts.hitEl.className !== hitInfo.cls) parts.hitEl.className = hitInfo.cls;
       if (parts.hitEl.dataset.turn !== turnStr) parts.hitEl.dataset.turn = turnStr;
-      if (parts.hitEl.textContent !== hitInfo.text) parts.hitEl.textContent = hitInfo.text;
+      if (typeof hitInfo.html === 'string') {
+        if (parts.hitEl.innerHTML !== hitInfo.html) parts.hitEl.innerHTML = hitInfo.html;
+      } else if (parts.hitEl.textContent !== hitInfo.text) {
+        parts.hitEl.textContent = hitInfo.text;
+      }
 
       const metricsInfo = calmSummary?.formatStepMetrics
         ? calmSummary.formatStepMetrics(s, lastSnap?.burnCurrency)
@@ -1116,10 +1120,15 @@
       const recent = reversed.slice(0, limit);
 
       if (repliesMeta) {
-        const metaText = calmSummary?.formatRepliesMeta
+        const metaInfo = calmSummary?.formatRepliesMeta
           ? calmSummary.formatRepliesMeta(lastSnap)
-          : `(${totalCount})`;
-        if (repliesMeta.textContent !== metaText) repliesMeta.textContent = metaText;
+          : { text: `(${totalCount})` };
+        if (metaInfo && typeof metaInfo === 'object' && typeof metaInfo.html === 'string') {
+          if (repliesMeta.innerHTML !== metaInfo.html) repliesMeta.innerHTML = metaInfo.html;
+        } else {
+          const metaText = typeof metaInfo === 'string' ? metaInfo : `(${totalCount})`;
+          if (repliesMeta.textContent !== metaText) repliesMeta.textContent = metaText;
+        }
       }
       if (repliesToggle) {
         const label = repliesOpen ? 'Hide' : 'Show';
