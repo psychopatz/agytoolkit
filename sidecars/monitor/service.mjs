@@ -20,11 +20,14 @@ import {
 import { createCompactionLearner } from './compaction-learner.mjs';
 import { createDisabledUpdateSnapshot, createUpdater } from './updater.mjs';
 import {
+  createCacheKeepAliveController,
   createQuotaAlertTracker,
   evaluateBudgetState,
+  evaluateCacheMissStep,
   fmtCompactTokens,
   getBudgetSignature,
   loadBudgetConfig,
+  readLatestTranscriptMeta,
   saveBudgetConfig,
   sendNativeAlert,
 } from './budget-guard.mjs';
@@ -32,11 +35,19 @@ import { createLsClient, getQuotaSignature, uriToLocalPath } from './ls-rpc.mjs'
 import {
   buildInstantLocalHandoff,
   buildSmartHandoffRequest,
+  copyTextToClipboard,
   extractLatestSmartHandoff,
+  getPublicHandoffApiConfig,
   inferWorkspacePathFromTranscript,
+  normalizeThinkingLevel,
+  polishHandoffWithGeminiApi,
+  saveHandoffApiConfig,
 } from './handoff.mjs';
 import { createGitDriftTracker, getGitDriftSignature } from './git-drift.mjs';
 import { createStatsController } from './stats-service.mjs';
+import { loadPricingCatalog } from './stats-aggregator.mjs';
+import { loadStatsPreferences, resolveStatsPaths } from './stats-scanner.mjs';
+import { createQuotaTracer } from './quota-trace.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export { ID_RE };
@@ -332,6 +343,30 @@ export function createMonitorService(options = {}) {
     alertFn: options.sendNativeAlertFn,
   });
 
+  const quotaTracer =
+    options.quotaTracer ||
+    createQuotaTracer({
+      now: options.now,
+      appDataDirs: resolveAppDataDirs,
+      pricingCatalogPath: options.statsPricingCatalogPath,
+      statePath:
+        options.quotaTraceStatePath !== undefined
+          ? options.quotaTraceStatePath
+          : (() => {
+              try {
+                const dirs = resolveAppDataDirs();
+                const paths = resolveStatsPaths({
+                  antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+                  dataDir: options.statsDataDir || options.executableDataDir || undefined,
+                  homeDir: options.homeDir,
+                });
+                return paths.dataDir ? join(paths.dataDir, 'quota-trace.json') : '';
+              } catch {
+                return '';
+              }
+            })(),
+    });
+
   const lsClient =
     options.lsClient ||
     createLsClient({
@@ -344,6 +379,100 @@ export function createMonitorService(options = {}) {
         quotaAlertTracker.checkQuota(q, getBudgetConfig());
       },
     });
+
+  const keepAliveController = createCacheKeepAliveController({
+    now: options.now,
+    sendMessageFn: (convId, text) => lsClient.sendUserMessage(convId, text),
+    isAvailableFn: () => lsClient.isConfigured(),
+  });
+  let keepAliveTimer = null;
+  if (options.enableKeepAliveTimer === true) {
+    const intervalMs = Math.max(2000, Number(options.keepAlivePollMs) || 10_000);
+    keepAliveTimer = setInterval(() => {
+      const cfg = getBudgetConfig();
+      if (cfg.enabled && (cfg.cacheKeepAlive || keepAliveController.hasActiveHold())) {
+        void keepAliveController.tick(cfg);
+      }
+    }, intervalMs);
+    keepAliveTimer.unref?.();
+  }
+
+  const tailMetaCache = new Map(); // path -> { sig, meta }
+  const seenMissSteps = new Map(); // convId -> lastSeenStepKey
+
+  function getCachedTailMeta(transcriptPath, sig) {
+    const prev = tailMetaCache.get(transcriptPath);
+    if (prev && prev.sig === sig) return prev.meta;
+    const meta = readLatestTranscriptMeta(transcriptPath);
+    tailMetaCache.set(transcriptPath, { sig, meta });
+    if (tailMetaCache.size > 16) {
+      tailMetaCache.delete(tailMetaCache.keys().next().value);
+    }
+    return meta;
+  }
+
+  function hasHookAlreadyNotifiedMiss(transcriptPath, convId, stepKey) {
+    try {
+      const brainDir = dirname(dirname(dirname(transcriptPath)));
+      const statePath = join(brainDir, 'scratch', '.context_monitor_budget_state.json');
+      const raw = JSON.parse(readFileSync(statePath, 'utf-8'));
+      return raw?.[convId]?.lastCacheMissStepKey === stepKey;
+    } catch {
+      return false;
+    }
+  }
+
+  function maybeFireLiveCacheMissAlert(convId, transcriptPath, publicSnap, cfg) {
+    if (!publicSnap?.hasData || !publicSnap.latest) return;
+    const latest = publicSnap.latest;
+    const stepKey = `${latest.stepIndex ?? ''}:${latest.createdAt || ''}:${latest.totalContext}:${latest.freshTokens}:${latest.cacheReadTokens}`;
+    const prevKey = seenMissSteps.get(convId);
+    seenMissSteps.set(convId, stepKey);
+    if (seenMissSteps.size > 32) {
+      seenMissSteps.delete(seenMissSteps.keys().next().value);
+    }
+    // Never alert on initial observation of an existing/historical conversation.
+    if (!prevKey || prevKey === stepKey) return;
+    if (!cfg.enabled || !cfg.cacheMissAlerts || (!cfg.soundEffects && !cfg.desktopToast)) return;
+
+    const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
+    const replyMs = latest.createdAt ? Date.parse(latest.createdAt) || 0 : 0;
+    if (replyMs > 0 && nowMs - replyMs > 90_000) return;
+
+    const missEval = evaluateCacheMissStep(
+      {
+        tokens: latest.totalContext,
+        freshTokens: latest.freshTokens,
+        cacheReadTokens: latest.cacheReadTokens,
+        cacheHitPct: latest.cacheHitPct,
+        model: latest.model || publicSnap.model || '',
+        createdAt: latest.createdAt || '',
+        stepIndex: latest.stepIndex ?? null,
+        stepKey,
+        hasPriorReply: (publicSnap.modelSteps || 0) > 1,
+      },
+      cfg
+    );
+    if (!missEval.isMiss) return;
+    if (transcriptPath && hasHookAlreadyNotifiedMiss(transcriptPath, convId, stepKey)) return;
+
+    if (typeof options.sendNativeAlertFn === 'function') {
+      options.sendNativeAlertFn({
+        level: 'cache_miss',
+        title: missEval.title,
+        body: missEval.body,
+        config: cfg,
+      });
+    } else {
+      sendNativeAlert({
+        level: 'cache_miss',
+        title: missEval.title,
+        body: missEval.body,
+        config: cfg,
+        platform: options.platform,
+      });
+    }
+  }
 
   const gitDriftTracker =
     options.gitDriftTracker ||
@@ -398,10 +527,24 @@ export function createMonitorService(options = {}) {
     return statsController;
   }
 
+  function getAssetCacheBust() {
+    const ver = options.pluginVersion || readPluginVersion(baseDir);
+    let maxMtime = 0;
+    for (const [file] of Object.values(STATIC_ROUTES)) {
+      try {
+        const m = Math.floor(statSync(join(baseDir, file)).mtimeMs);
+        if (m > maxMtime) maxMtime = m;
+      } catch {
+        // ignore missing static file
+      }
+    }
+    return maxMtime > 0 ? `${ver}-${maxMtime}` : ver;
+  }
+
   function handlePage() {
     const html = readFileSync(join(baseDir, 'index.html'), 'utf-8').replaceAll(
       '{{VERSION}}',
-      encodeURIComponent(pluginVersion)
+      encodeURIComponent(getAssetCacheBust())
     );
     return {
       body: html,
@@ -420,6 +563,24 @@ export function createMonitorService(options = {}) {
     };
   }
 
+  function resolveBurnCurrency() {
+    try {
+      const dirs = resolveAppDataDirs();
+      const paths = resolveStatsPaths({
+        antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+        dataDir: options.statsDataDir || options.executableDataDir || undefined,
+        homeDir: options.homeDir,
+      });
+      const prefs = loadStatsPreferences(paths.preferencesPath);
+      const catalog = loadPricingCatalog(options.statsPricingCatalogPath);
+      const code = prefs.currency || 'USD';
+      const rate = Number(catalog.fxRates?.[code]) || 1;
+      return { code, rate };
+    } catch {
+      return { code: 'USD', rate: 1 };
+    }
+  }
+
   function handleContext(data = {}) {
     const update = getUpdateSnapshot();
     const updateSig = getUpdateSig();
@@ -435,6 +596,7 @@ export function createMonitorService(options = {}) {
         reason: 'no_conversation',
         compactionGuide: null,
         budget: emptyBudget,
+        keepAlive: keepAliveController.getStatus('', budgetConfig),
         update,
       };
     }
@@ -562,6 +724,35 @@ export function createMonitorService(options = {}) {
       : 'none';
 
     const budget = buildBudgetPayload(publicSnap.hasData ? publicSnap.currentContext : 0);
+    maybeFireLiveCacheMissAlert(convId, located.path, publicSnap, budget.config);
+    const tailMeta =
+      (budget.config.cacheKeepAlive || keepAliveController.hasActiveHold()) && located.path
+        ? getCachedTailMeta(located.path, snap.sig)
+        : publicSnap.hasData && publicSnap.latest
+          ? {
+              tokens: publicSnap.currentContext,
+              freshTokens: publicSnap.latest.freshTokens,
+              cacheReadTokens: publicSnap.latest.cacheReadTokens,
+              cacheHitPct: publicSnap.latest.cacheHitPct,
+              model: publicSnap.model || '',
+              createdAt: publicSnap.latest.createdAt || '',
+              lastReplyMs: publicSnap.latest.createdAt
+                ? Date.parse(publicSnap.latest.createdAt) || 0
+                : 0,
+              stepIndex: publicSnap.latest.stepIndex ?? null,
+              stepKey: `${publicSnap.latest.stepIndex ?? ''}:${publicSnap.latest.createdAt || ''}:${publicSnap.latest.totalContext}`,
+              hasPriorReply: (publicSnap.modelSteps || 0) > 1,
+              isIdle: (publicSnap.latest.toolsCount || 0) === 0,
+              lastUserWasKeepAlive: false,
+            }
+          : null;
+    const keepAlive = keepAliveController.observe({
+      conversationId: convId,
+      transcriptPath: located.path,
+      meta: tailMeta,
+      config: budget.config,
+    });
+    const keepAliveSig = `${keepAlive.enabled ? 1 : 0}:${keepAlive.holdActive ? 1 : 0}:${keepAlive.state}:${keepAlive.pingsSent}:${keepAlive.maxPings}:${keepAlive.lastError ? 1 : 0}`;
     const quota = lsClient.getCachedQuota(true);
     const quotaSig = getQuotaSignature(quota);
     const wsInfo = resolveConvWorkspace(convId, located.path, data?.workspaceUri || '');
@@ -574,7 +765,14 @@ export function createMonitorService(options = {}) {
         : gitDriftTracker.getDrift(wsInfo.workspacePath, lastReplyMs);
     const gitSig = getGitDriftSignature(gitDrift);
 
-    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${quotaSig}|${gitSig}`;
+    const burnCurrency = resolveBurnCurrency();
+    const tracedSnap = publicSnap.hasData
+      ? quotaTracer.enrichSnapshot(convId, publicSnap, quota)
+      : publicSnap;
+    const qbSig = tracedSnap.quotaBurn
+      ? `${tracedSnap.quotaBurn.session5hPct}:${tracedSnap.quotaBurn.sessionWeeklyPct}:${tracedSnap.quotaBurn.fiveHCalibrated ? 1 : 0}:${tracedSnap.quotaBurn.weeklyCalibrated ? 1 : 0}`
+      : 'none';
+    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${keepAliveSig}|${quotaSig}|${gitSig}|${burnCurrency.code}|${qbSig}`;
     if (data?.etag && data.etag === etag) {
       return { unchanged: true, etag };
     }
@@ -587,12 +785,14 @@ export function createMonitorService(options = {}) {
       subagents: sub.summary,
       compactionGuide,
       budget,
+      keepAlive,
       quota,
       gitDrift,
+      burnCurrency,
       workspacePath: wsInfo.workspacePath,
       update,
-      ...publicSnap,
-      ...(publicSnap.hasData ? {} : { reason: 'waiting_for_first_turn' }),
+      ...tracedSnap,
+      ...(tracedSnap.hasData ? {} : { reason: 'waiting_for_first_turn' }),
     };
   }
 
@@ -666,18 +866,6 @@ export function createMonitorService(options = {}) {
     return lsClient.cancelInvocation(convId);
   }
 
-  async function handleCompact(data = {}) {
-    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
-    if (!convId || !ID_RE.test(convId)) {
-      return { ok: false, error: 'No active conversation selected.' };
-    }
-    const focus = String(data?.focusTopic || '').trim();
-    const cmdText = focus ? `/compact ${focus}` : '/compact';
-    const sent = await lsClient.sendUserMessage(convId, cmdText);
-    if (!sent.ok) return { ok: false, error: sent.error };
-    return { ok: true, command: cmdText };
-  }
-
   async function handleHandoffLaunch(data = {}) {
     const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
     const message = String(data?.message || '').trim();
@@ -707,6 +895,308 @@ export function createMonitorService(options = {}) {
     });
   }
 
+  function handleHandoffCopy(data = {}) {
+    const text = String(data?.text || '');
+    if (!text.trim()) return { ok: false, error: 'Nothing to copy.' };
+    if (typeof options.copyClipboardFn === 'function') {
+      return options.copyClipboardFn(text);
+    }
+    return copyTextToClipboard(text);
+  }
+
+  function handleHandoffApiConfigGet() {
+    const apiOpts = options.handoffApiConfigPath
+      ? { configPath: options.handoffApiConfigPath, env: options.env }
+      : { env: options.env };
+    return { ok: true, config: getPublicHandoffApiConfig(apiOpts) };
+  }
+
+  function handleHandoffApiConfigUpdate(data = {}) {
+    const apiOpts = options.handoffApiConfigPath
+      ? { configPath: options.handoffApiConfigPath, env: options.env }
+      : { env: options.env };
+    const config = saveHandoffApiConfig(data || {}, apiOpts);
+    return { ok: true, config };
+  }
+
+  const polishJobs = new Map();
+  let polishJobSeq = 0;
+
+  function serializePolishJob(job) {
+    if (!job) return { ok: true, status: 'idle' };
+    return {
+      ok: true,
+      jobId: job.jobId,
+      conversationId: job.conversationId,
+      status: job.status,
+      configured: job.configured,
+      model: job.model,
+      thinkingLevel: job.thinkingLevel,
+      fallbackUsed: Boolean(job.fallbackUsed),
+      thinkingText: job.thinkingText,
+      outputText: job.outputText,
+      prompt: job.prompt,
+      fallbackPrompt: job.fallbackPrompt,
+      error: job.error,
+      usage: job.usage,
+      spineChars: job.spineChars,
+      elapsedMs: Math.max(0, (job.finishedAtMs || Date.now()) - job.startedAtMs),
+    };
+  }
+
+  function notifyPolishToast(level, title, body, withSound = false) {
+    const bCfg = getBudgetConfig();
+    if (!bCfg.enabled || bCfg.turnStatusAlerts === false || (!bCfg.desktopToast && !(withSound && bCfg.soundEffects))) {
+      return;
+    }
+    const alertCfg = withSound ? bCfg : { ...bCfg, soundEffects: false };
+    if (typeof options.sendNativeAlertFn === 'function') {
+      options.sendNativeAlertFn({ level, title, body, config: alertCfg });
+    } else {
+      sendNativeAlert({ level, title, body, config: alertCfg, platform: options.platform });
+    }
+  }
+
+  async function resolveHandoffTarget(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { error: 'No active conversation selected.' };
+    }
+    const dirs = resolveAppDataDirs();
+    const located = locateTranscript(convId, dirs);
+    const meta = (await lsClient.fetchTrajectoryMeta(convId, false)) || null;
+    const explicitPath = uriToLocalPath(data?.workspaceUri || '');
+    const inferredFile = located.path ? inferWorkspacePathFromTranscript(located.path) : '';
+    const gitRoot = inferredFile ? gitDriftTracker.resolveRoot(inferredFile) : '';
+    const workspacePath = explicitPath || meta?.workspacePath || gitRoot || '';
+    return { convId, transcriptPath: located.path || '', workspacePath };
+  }
+
+  async function handleHandoffPolish(data = {}) {
+    const target = await resolveHandoffTarget(data);
+    if (target.error) return { ok: false, error: target.error };
+
+    const apiOpts = options.handoffApiConfigPath
+      ? { configPath: options.handoffApiConfigPath, env: options.env }
+      : { env: options.env };
+    const apiPublic = getPublicHandoffApiConfig(apiOpts);
+    const reqModel = String(data?.model || '').trim();
+    const thinkingLevel = normalizeThinkingLevel(data?.thinkingLevel, 'off');
+    if (apiPublic.configured) {
+      notifyPolishToast(
+        'warn',
+        'Polishing handoff (API)…',
+        `Refining stripped spine via ${reqModel || apiPublic.model || 'Gemini API'} (0 Antigravity quota).`,
+        false
+      );
+    }
+
+    const polished = await polishHandoffWithGeminiApi({
+      transcriptPath: target.transcriptPath,
+      workspacePath: target.workspacePath,
+      focusTopic: String(data?.focusTopic || ''),
+      pendingPrompt: String(data?.pendingPrompt || ''),
+      model: reqModel,
+      thinkingLevel,
+      configPath: options.handoffApiConfigPath || '',
+      env: options.env,
+      requestFn: options.geminiRequestFn || null,
+    });
+
+    if (polished.ok) {
+      const inTok = polished.usage?.inputTokens ? `${Math.round(polished.usage.inputTokens / 100) / 10}k in` : '';
+      const outTok = polished.usage?.outputTokens ? `${polished.usage.outputTokens} out` : '';
+      const stats = [inTok, outTok].filter(Boolean).join(' / ');
+      notifyPolishToast(
+        'warn',
+        `Handoff polish complete (${polished.model})`,
+        `${stats ? `${stats} · ` : ''}0 Antigravity quota. Review & copy in Context Monitor.`,
+        true
+      );
+    } else if (polished.configured !== false) {
+      notifyPolishToast(
+        'cap',
+        'Handoff polish fell back to local (0 tok)',
+        String(polished.error || 'Gemini API unavailable; mechanical handoff is ready.').slice(0, 160),
+        false
+      );
+    }
+
+    return polished;
+  }
+
+  async function handleHandoffPolishStart(data = {}) {
+    const target = await resolveHandoffTarget(data);
+    if (target.error) return { ok: false, error: target.error };
+
+    const apiOpts = options.handoffApiConfigPath
+      ? { configPath: options.handoffApiConfigPath, env: options.env }
+      : { env: options.env };
+    const apiPublic = getPublicHandoffApiConfig(apiOpts);
+    const reqModel = String(data?.model || '').trim();
+    const thinkingLevel = normalizeThinkingLevel(data?.thinkingLevel, 'medium');
+
+    if (!apiPublic.configured) {
+      const fallback = buildInstantLocalHandoff({
+        transcriptPath: target.transcriptPath,
+        workspacePath: target.workspacePath,
+        focusTopic: String(data?.focusTopic || ''),
+        pendingPrompt: String(data?.pendingPrompt || ''),
+      });
+      return {
+        ok: false,
+        configured: false,
+        error: 'Optional Gemini API key is not configured.',
+        fallbackPrompt: fallback.prompt,
+      };
+    }
+
+    // Abort any still-running polish job for the same conversation.
+    for (const prev of polishJobs.values()) {
+      if (prev.conversationId === target.convId && (prev.status === 'starting' || prev.status === 'thinking' || prev.status === 'generating')) {
+        prev.controller.abort();
+        prev.status = 'cancelled';
+        prev.finishedAtMs = Date.now();
+      }
+    }
+
+    polishJobSeq += 1;
+    const jobId = `polish-${Date.now()}-${polishJobSeq}`;
+    const controller = new AbortController();
+    const job = {
+      jobId,
+      conversationId: target.convId,
+      status: 'starting',
+      configured: true,
+      model: reqModel || apiPublic.model || 'gemini-2.5-flash',
+      thinkingLevel,
+      fallbackUsed: false,
+      thinkingText: '',
+      outputText: '',
+      prompt: '',
+      fallbackPrompt: '',
+      error: '',
+      usage: { inputTokens: 0, outputTokens: 0, thinkingTokens: 0 },
+      spineChars: 0,
+      startedAtMs: Date.now(),
+      finishedAtMs: 0,
+      controller,
+    };
+    polishJobs.set(jobId, job);
+    if (polishJobs.size > 8) {
+      const oldestKey = polishJobs.keys().next().value;
+      polishJobs.delete(oldestKey);
+    }
+
+    notifyPolishToast(
+      'warn',
+      'Polishing handoff (API)…',
+      `Streaming via ${job.model}${thinkingLevel !== 'off' ? ` (thinking: ${thinkingLevel})` : ''} · 0 Antigravity quota.`,
+      false
+    );
+
+    void polishHandoffWithGeminiApi({
+      transcriptPath: target.transcriptPath,
+      workspacePath: target.workspacePath,
+      focusTopic: String(data?.focusTopic || ''),
+      pendingPrompt: String(data?.pendingPrompt || ''),
+      model: reqModel,
+      thinkingLevel,
+      stream: true,
+      signal: controller.signal,
+      configPath: options.handoffApiConfigPath || '',
+      env: options.env,
+      requestFn: options.geminiRequestFn || null,
+      onProgress: (prog) => {
+        if (job.status === 'cancelled') return;
+        job.status = prog.phase === 'generating' ? 'generating' : 'thinking';
+        if (prog.model) job.model = prog.model;
+        job.thinkingText = prog.thinkingText || '';
+        job.outputText = prog.outputText || '';
+        if (prog.usage) job.usage = prog.usage;
+      },
+    })
+      .then((res) => {
+        if (job.status === 'cancelled' || res?.cancelled) {
+          job.status = 'cancelled';
+          job.finishedAtMs = Date.now();
+          return;
+        }
+        job.finishedAtMs = Date.now();
+        if (res?.ok) {
+          job.status = 'done';
+          job.model = res.model || job.model;
+          job.fallbackUsed = Boolean(res.fallbackUsed);
+          job.thinkingText = res.thinkingText || job.thinkingText;
+          job.outputText = res.prompt || job.outputText;
+          job.prompt = res.prompt || '';
+          job.usage = res.usage || job.usage;
+          job.spineChars = res.spineChars || 0;
+          const inTok = job.usage?.inputTokens ? `${Math.round(job.usage.inputTokens / 100) / 10}k in` : '';
+          const thinkTok = job.usage?.thinkingTokens ? `${job.usage.thinkingTokens} think` : '';
+          const outTok = job.usage?.outputTokens ? `${job.usage.outputTokens} out` : '';
+          const stats = [inTok, thinkTok, outTok].filter(Boolean).join(' / ');
+          notifyPolishToast(
+            'warn',
+            `Handoff polish complete (${job.model})`,
+            `${stats ? `${stats} · ` : ''}0 Antigravity quota. Review & copy in the Handoff tab.`,
+            true
+          );
+        } else {
+          job.status = 'error';
+          job.error = res?.error || 'Gemini API polish failed.';
+          job.fallbackPrompt = res?.fallbackPrompt || '';
+          if (res?.thinkingText) job.thinkingText = res.thinkingText;
+          notifyPolishToast(
+            'cap',
+            'Handoff polish fell back to local (0 tok)',
+            String(job.error).slice(0, 160),
+            false
+          );
+        }
+      })
+      .catch((err) => {
+        if (job.status === 'cancelled') return;
+        job.status = 'error';
+        job.finishedAtMs = Date.now();
+        job.error = err?.message || 'Unexpected polish error.';
+      });
+
+    return serializePolishJob(job);
+  }
+
+  function handleHandoffPolishStatus(data = {}) {
+    const jobId = String(data?.jobId || '').trim();
+    if (jobId && polishJobs.has(jobId)) {
+      return serializePolishJob(polishJobs.get(jobId));
+    }
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    let latest = null;
+    for (const job of polishJobs.values()) {
+      if (!convId || job.conversationId === convId) {
+        latest = job;
+      }
+    }
+    return serializePolishJob(latest);
+  }
+
+  function handleHandoffPolishCancel(data = {}) {
+    const jobId = String(data?.jobId || '').trim();
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    let cancelled = false;
+    for (const job of polishJobs.values()) {
+      if ((jobId && job.jobId === jobId) || (!jobId && convId && job.conversationId === convId)) {
+        if (job.status === 'starting' || job.status === 'thinking' || job.status === 'generating') {
+          job.controller.abort();
+          job.status = 'cancelled';
+          job.finishedAtMs = Date.now();
+          cancelled = true;
+        }
+      }
+    }
+    return { ok: true, cancelled };
+  }
+
   function handleBudgetGet() {
     return {
       ok: true,
@@ -724,23 +1214,94 @@ export function createMonitorService(options = {}) {
 
   function handleBudgetTestAlert(data = {}) {
     const config = getBudgetConfig();
-    const level = data?.level === 'cap' ? 'cap' : 'warn';
+    const level =
+      data?.level === 'cache_miss'
+        ? 'cache_miss'
+        : data?.level === 'cap'
+          ? 'cap'
+          : 'warn';
     const capFmt = fmtCompactTokens(config.capTokens);
     const warnFmt = fmtCompactTokens(config.warnTokens);
     const title =
-      level === 'cap'
-        ? `Context Monitor Test (${capFmt} target reached)`
-        : `Context Monitor Test (nearing ${capFmt} target)`;
-    const body = `Warning-only alerts active: early toast at ${warnFmt}, target alert at ${capFmt}. Prompts are never blocked.`;
+      level === 'cache_miss'
+        ? 'Cache miss — full rerun (preview)'
+        : level === 'cap'
+          ? `Context Monitor Test (${capFmt} target reached)`
+          : `Context Monitor Test (nearing ${capFmt} target)`;
+    const body =
+      level === 'cache_miss'
+        ? 'Sample cache-miss alert & custom descending SFX (triggers on cold reruns after turn 1).'
+        : `Warning-only alerts active: early toast at ${warnFmt}, target alert at ${capFmt}. Prompts are never blocked.`;
+    const alertCfg =
+      level === 'cache_miss' || data?.forceSound
+        ? { ...config, soundEffects: true }
+        : config;
     const dispatched =
       typeof options.sendNativeAlertFn === 'function'
-        ? options.sendNativeAlertFn({ level, title, body, config })
-        : sendNativeAlert({ level, title, body, config, platform: options.platform });
+        ? options.sendNativeAlertFn({ level, title, body, config: alertCfg })
+        : sendNativeAlert({ level, title, body, config: alertCfg, platform: options.platform });
     return {
       ok: Boolean(dispatched?.toast || dispatched?.sound),
       dispatched,
       config,
     };
+  }
+
+  async function handleKeepAlivePing(data = {}) {
+    const convId = String(
+      data?.conversationId ||
+        keepAliveController.getActiveConversationId() ||
+        getDefaultConversationId() ||
+        ''
+    ).trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    return keepAliveController.triggerPing(convId, getBudgetConfig(), { manual: true });
+  }
+
+  function handleKeepAliveHold(data = {}) {
+    const convId = String(
+      data?.conversationId ||
+        keepAliveController.getActiveConversationId() ||
+        getDefaultConversationId() ||
+        ''
+    ).trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    const cfg = getBudgetConfig();
+    const cur = keepAliveController.getStatus(convId, cfg);
+    const nextActive = typeof data?.active === 'boolean' ? data.active : !cur.holdActive;
+    const dirs = resolveAppDataDirs();
+    const located = locateTranscript(convId, dirs);
+    if (located.path) {
+      const freshMeta = readLatestTranscriptMeta(located.path);
+      if (freshMeta && freshMeta.tokens > 0) {
+        keepAliveController.observe({
+          conversationId: convId,
+          transcriptPath: located.path,
+          meta: freshMeta,
+          config: cfg,
+        });
+      }
+    }
+    return keepAliveController.setHold(convId, nextActive, cfg);
+  }
+
+  function handleKeepAliveReset(data = {}) {
+    const convId = String(
+      data?.conversationId ||
+        keepAliveController.getActiveConversationId() ||
+        getDefaultConversationId() ||
+        ''
+    ).trim();
+    if (convId) keepAliveController.reset(convId);
+    return { ok: true, status: keepAliveController.getStatus(convId, getBudgetConfig()) };
+  }
+
+  async function tickKeepAlive() {
+    return keepAliveController.tick(getBudgetConfig());
   }
 
   function handleUpdateStatus() {
@@ -788,6 +1349,18 @@ export function createMonitorService(options = {}) {
   }
 
   function destroy() {
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+    for (const job of polishJobs.values()) {
+      try {
+        job.controller?.abort?.();
+      } catch {
+        // Ignore.
+      }
+    }
+    polishJobs.clear();
     if (ownsUpdater) {
       updater?.stop?.();
     }
@@ -806,6 +1379,10 @@ export function createMonitorService(options = {}) {
     handleBudgetGet,
     handleBudgetUpdate,
     handleBudgetTestAlert,
+    handleKeepAlivePing,
+    handleKeepAliveHold,
+    handleKeepAliveReset,
+    tickKeepAlive,
     handleQuotaGet,
     handleQuotaRefresh,
     handleModelsGet,
@@ -814,7 +1391,13 @@ export function createMonitorService(options = {}) {
     handleHandoffStatus,
     handleHandoffCancel,
     handleHandoffLaunch,
-    handleCompact,
+    handleHandoffCopy,
+    handleHandoffApiConfigGet,
+    handleHandoffApiConfigUpdate,
+    handleHandoffPolish,
+    handleHandoffPolishStart,
+    handleHandoffPolishStatus,
+    handleHandoffPolishCancel,
     handleUpdateStatus,
     handleUpdateApply,
     handleUpdateDismiss,

@@ -167,11 +167,9 @@
           window: win,
           document: doc,
           getFetch: () => (win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn),
-          onOpen: () => {
-            hideTooltip();
-            updaterUi?.close?.(false);
-            cockpitUi?.close?.(false);
-          },
+          getConvId,
+          onRequestSettingsTab: () => switchMainTab('settings'),
+          onApiConfigChanged: (cfg) => cockpitUi?.syncApiConfig?.(cfg),
           onTriggerPoll: () => {
             if (destroyed) return;
             etag = '';
@@ -197,8 +195,9 @@
           onOpen: () => {
             hideTooltip();
             updaterUi?.close?.(false);
-            budgetUi?.close?.(false);
           },
+          onRequestHandoffTab: () => switchMainTab('handoff'),
+          onRequestSettingsTab: () => switchMainTab('settings'),
           onTriggerPoll: () => {
             if (destroyed) return;
             etag = '';
@@ -225,30 +224,62 @@
       : null;
 
     function switchMainTab(nextTab) {
-      const target = nextTab === 'usage' ? 'usage' : 'context';
+      const target =
+        nextTab === 'usage'
+          ? 'usage'
+          : nextTab === 'handoff'
+            ? 'handoff'
+            : nextTab === 'settings'
+              ? 'settings'
+              : 'context';
       if (target === activeMainTab) return;
       activeMainTab = target;
+      const isContext = target === 'context';
+      const isHandoff = target === 'handoff';
       const isUsage = target === 'usage';
+      const isSettings = target === 'settings';
 
-      $('cm-tab-context')?.classList.toggle('hidden', isUsage);
+      $('cm-tab-context')?.classList.toggle('hidden', !isContext);
+      $('cm-tab-handoff')?.classList.toggle('hidden', !isHandoff);
       $('cm-tab-usage')?.classList.toggle('hidden', !isUsage);
+      $('cm-tab-settings')?.classList.toggle('hidden', !isSettings);
       $('cm-shell')?.classList.toggle('is-usage-wide', isUsage);
 
       const ctxBtn = $('tab-btn-context');
+      const hoBtn = $('tab-btn-handoff');
       const useBtn = $('tab-btn-usage');
-      ctxBtn?.classList.toggle('active', !isUsage);
-      ctxBtn?.setAttribute('aria-selected', String(!isUsage));
+      const setBtn = $('tab-btn-settings');
+      ctxBtn?.classList.toggle('active', isContext);
+      ctxBtn?.setAttribute('aria-selected', String(isContext));
+      hoBtn?.classList.toggle('active', isHandoff);
+      hoBtn?.setAttribute('aria-selected', String(isHandoff));
       useBtn?.classList.toggle('active', isUsage);
       useBtn?.setAttribute('aria-selected', String(isUsage));
+      setBtn?.classList.toggle('active', isSettings);
+      setBtn?.setAttribute('aria-selected', String(isSettings));
 
       if (isUsage) {
         hideTooltip();
         updaterUi?.close?.(false);
-        budgetUi?.close?.(false);
-        cockpitUi?.close?.(false);
+        budgetUi?.deactivateSettingsTab?.();
+        cockpitUi?.deactivateHandoffTab?.();
         statsUi?.activate?.();
+      } else if (isHandoff) {
+        hideTooltip();
+        updaterUi?.close?.(false);
+        budgetUi?.deactivateSettingsTab?.();
+        statsUi?.deactivate?.();
+        cockpitUi?.activateHandoffTab?.();
+      } else if (isSettings) {
+        hideTooltip();
+        updaterUi?.close?.(false);
+        statsUi?.deactivate?.();
+        cockpitUi?.deactivateHandoffTab?.();
+        budgetUi?.activateSettingsTab?.();
       } else {
         statsUi?.deactivate?.();
+        cockpitUi?.deactivateHandoffTab?.();
+        budgetUi?.deactivateSettingsTab?.();
         renderFreshness();
       }
     }
@@ -257,8 +288,16 @@
       switchMainTab('context');
     }
 
+    function onTabBtnHandoffClick() {
+      switchMainTab('handoff');
+    }
+
     function onTabBtnUsageClick() {
       switchMainTab('usage');
+    }
+
+    function onTabBtnSettingsClick() {
+      switchMainTab('settings');
     }
     // calls insertBefore when a child is out of position, preserving hover and focus.
     function reconcileChildren(parent, items, getKey, createNode, updateNode) {
@@ -1036,14 +1075,14 @@
       if (parts.clockEl.textContent !== clockText) parts.clockEl.textContent = clockText;
 
       const hitInfo = calmSummary?.formatHitBadge
-        ? calmSummary.formatHitBadge(s)
+        ? calmSummary.formatHitBadge(s, lastSnap?.burnCurrency)
         : { text: `${(Number(s.cacheHitPct) || 0).toFixed(0)}% reused`, cls: 'hit-badge cold' };
       if (parts.hitEl.className !== hitInfo.cls) parts.hitEl.className = hitInfo.cls;
       if (parts.hitEl.dataset.turn !== turnStr) parts.hitEl.dataset.turn = turnStr;
       if (parts.hitEl.textContent !== hitInfo.text) parts.hitEl.textContent = hitInfo.text;
 
       const metricsInfo = calmSummary?.formatStepMetrics
-        ? calmSummary.formatStepMetrics(s)
+        ? calmSummary.formatStepMetrics(s, lastSnap?.burnCurrency)
         : {
             reused: `${fmtGuideTokens(s.cacheReadTokens)} reused`,
             fresh: ` · ${fmtGuideTokens(s.freshTokens)} new`,
@@ -1077,7 +1116,9 @@
       const recent = reversed.slice(0, limit);
 
       if (repliesMeta) {
-        const metaText = `(${totalCount})`;
+        const metaText = calmSummary?.formatRepliesMeta
+          ? calmSummary.formatRepliesMeta(lastSnap)
+          : `(${totalCount})`;
         if (repliesMeta.textContent !== metaText) repliesMeta.textContent = metaText;
       }
       if (repliesToggle) {
@@ -1118,7 +1159,7 @@
         $('plugin-version').textContent = `Context Monitor v${snap.pluginVersion}`;
       }
       updaterUi?.sync?.(snap.update ?? null, snap.pluginVersion || '');
-      budgetUi?.sync?.(snap.budget ?? null);
+      budgetUi?.sync?.(snap.budget ?? null, snap.keepAlive ?? null);
       cockpitUi?.sync?.(snap);
 
       const convId = snap.conversationId || getConvId();
@@ -1415,11 +1456,15 @@
     const repliesToggleEl = $('replies-toggle');
     const stepsToggleEl = $('steps-toggle');
     const tabBtnContextEl = $('tab-btn-context');
+    const tabBtnHandoffEl = $('tab-btn-handoff');
     const tabBtnUsageEl = $('tab-btn-usage');
+    const tabBtnSettingsEl = $('tab-btn-settings');
 
     convBtnEl?.addEventListener('click', copyConvId);
     tabBtnContextEl?.addEventListener('click', onTabBtnContextClick);
+    tabBtnHandoffEl?.addEventListener('click', onTabBtnHandoffClick);
     tabBtnUsageEl?.addEventListener('click', onTabBtnUsageClick);
+    tabBtnSettingsEl?.addEventListener('click', onTabBtnSettingsClick);
     doc.addEventListener('pointerover', onPointerOver);
     doc.addEventListener('pointermove', onPointerMove);
     doc.addEventListener('pointerout', onPointerOut);
@@ -1464,7 +1509,9 @@
 
       convBtnEl?.removeEventListener('click', copyConvId);
       tabBtnContextEl?.removeEventListener('click', onTabBtnContextClick);
+      tabBtnHandoffEl?.removeEventListener('click', onTabBtnHandoffClick);
       tabBtnUsageEl?.removeEventListener('click', onTabBtnUsageClick);
+      tabBtnSettingsEl?.removeEventListener('click', onTabBtnSettingsClick);
       doc.removeEventListener('pointerover', onPointerOver);
       doc.removeEventListener('pointermove', onPointerMove);
       doc.removeEventListener('pointerout', onPointerOut);

@@ -505,9 +505,15 @@ test('plain-English tooltips render all EXPERIENCE.md triggers and copy cleanly'
     assert.ok(row2.innerHTML.includes('Manual /compact'));
     assert.ok(row2.innerHTML.includes('2 images'));
     assert.ok(row2.innerHTML.includes('3 results'));
-    assert.ok(row2.textContent.includes('reused ·'));
+    assert.ok(row2.textContent.includes('reused ('));
     assert.ok(row2.textContent.includes('new ·'));
     assert.ok(row2.textContent.includes('reply'));
+    assert.ok(row2.querySelector('.hit-badge').textContent.includes('5h '));
+    assert.ok(row2.querySelector('.hit-badge').textContent.includes('Weekly '));
+
+    dispatchPointer(row2.querySelector('.hit-badge'), 'pointerover', { clientX: 250, clientY: 500 });
+    assert.ok(tip.innerHTML.includes('Reply #2 Quota Impact'));
+    assert.ok(tip.innerHTML.includes('Chat total through #2'));
 
     dispatchPointer(doc.querySelector('[data-tt="media"][data-turn="2"]'), 'pointerover', { clientX: 50, clientY: 500 });
     assert.ok(tip.innerHTML.includes('Reply #2 Media'));

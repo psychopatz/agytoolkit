@@ -1,14 +1,33 @@
 {
   "context-monitor-budget-guard": {
     "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/context-cap-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/context-cap-guard.mjs",
+        "timeout": 60
+      }
+    ],
+    "PostInvocation": [
       {
         "type": "command",
         "command": "node ./hooks/context-cap-guard.mjs",
         "timeout": 5
       }
     ],
-    "PostInvocation": [
+    "Stop": [
       {
         "type": "command",
         "command": "node ./hooks/context-cap-guard.mjs",

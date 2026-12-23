@@ -297,21 +297,148 @@
     return { text: 'No change', cls: 'step-delta' };
   }
 
+  function fmtBurnCurrency(costUsd, burnCurrency) {
+    if (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd < 0) return '';
+    const code = String(burnCurrency?.code || 'USD').toUpperCase();
+    const rate = Number(burnCurrency?.rate) > 0 ? Number(burnCurrency.rate) : 1;
+    const sym = code === 'PHP' ? '₱' : code === 'EUR' ? '€' : '$';
+    const val = costUsd * rate;
+    if (val >= 100) return `${sym}${Math.round(val).toLocaleString('en-US')}`;
+    if (val >= 1) return `${sym}${val.toFixed(2)}`;
+    if (val >= 0.01) return `${sym}${val.toFixed(2)}`;
+    if (val > 0) return `${sym}${val.toFixed(3)}`;
+    return `${sym}0.00`;
+  }
+
+  function resolveStepBurn(s) {
+    const fresh = Math.max(0, Number(s?.freshTokens) || 0);
+    const cached = Math.max(0, Number(s?.cacheReadTokens) || 0);
+    const output = Math.max(0, Number(s?.outputTokens) || 0);
+    const hasExplicit = typeof s?.billedEqTokens === 'number' && Number.isFinite(s.billedEqTokens);
+    const cacheWeight =
+      typeof s?.cacheWeight === 'number' && Number.isFinite(s.cacheWeight) ? s.cacheWeight : 0.05;
+    const outputWeight =
+      typeof s?.outputWeight === 'number' && Number.isFinite(s.outputWeight) ? s.outputWeight : 5;
+    const billedEq = hasExplicit
+      ? Math.max(0, Math.round(s.billedEqTokens))
+      : Math.round(fresh + cached * cacheWeight + output * outputWeight);
+    const uncachedEq =
+      typeof s?.uncachedEqTokens === 'number' && Number.isFinite(s.uncachedEqTokens)
+        ? Math.max(0, Math.round(s.uncachedEqTokens))
+        : Math.round(fresh + cached + output * outputWeight);
+    const savedEq = Math.max(0, uncachedEq - billedEq);
+    const effectiveSavePct =
+      typeof s?.effectiveSavePct === 'number' && Number.isFinite(s.effectiveSavePct)
+        ? s.effectiveSavePct
+        : uncachedEq > 0
+          ? Math.round((savedEq / uncachedEq) * 1000) / 10
+          : 0;
+    return { billedEq, uncachedEq, savedEq, effectiveSavePct, cacheWeight, outputWeight };
+  }
+
+  function fmtQuotaPct(val, { allowSubPercent = true } = {}) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return '0%';
+    if (n === 0) return '0%';
+    if (n >= 10) return `${Math.round(n)}%`;
+    if (n >= 1) return `${Number(n.toFixed(1))}%`;
+    if (!allowSubPercent) return '<1%';
+    if (n >= 0.1) return `${n.toFixed(1)}%`;
+    if (n >= 0.01) return `${n.toFixed(2)}%`;
+    return '<0.01%';
+  }
+
+  function resolveStepQuotaTrace(s) {
+    const qt = s?.quotaTrace;
+    if (qt && typeof qt === 'object') {
+      return {
+        step5hPct: Number(qt.step5hPct) || 0,
+        stepWeeklyPct: Number(qt.stepWeeklyPct) || 0,
+        cum5hPct: Number(qt.cum5hPct) || 0,
+        cumWeeklyPct: Number(qt.cumWeeklyPct) || 0,
+        rem5hPct: typeof qt.rem5hPct === 'number' && Number.isFinite(qt.rem5hPct) ? qt.rem5hPct : null,
+        remWeeklyPct:
+          typeof qt.remWeeklyPct === 'number' && Number.isFinite(qt.remWeeklyPct)
+            ? qt.remWeeklyPct
+            : null,
+        stamped: Boolean(qt.stamped),
+        in5hWindow: Boolean(qt.in5hWindow),
+        inWeeklyWindow: Boolean(qt.inWeeklyWindow),
+        fiveHCalibrated: Boolean(qt.fiveHCalibrated),
+        weeklyCalibrated: Boolean(qt.weeklyCalibrated),
+      };
+    }
+    const { billedEq } = resolveStepBurn(s);
+    const stepUsd =
+      typeof s?.costUsd === 'number' && Number.isFinite(s.costUsd)
+        ? s.costUsd
+        : (billedEq * 2) / 1_000_000;
+    const cumUsd =
+      typeof s?.cumulativeCostUsd === 'number' && Number.isFinite(s.cumulativeCostUsd)
+        ? s.cumulativeCostUsd
+        : stepUsd;
+    return {
+      step5hPct: Math.round((stepUsd / 40) * 10000) / 100,
+      stepWeeklyPct: Math.round((stepUsd / 240) * 10000) / 100,
+      cum5hPct: Math.round((cumUsd / 40) * 10000) / 100,
+      cumWeeklyPct: Math.round((cumUsd / 240) * 10000) / 100,
+      rem5hPct: null,
+      remWeeklyPct: null,
+      stamped: false,
+      in5hWindow: false,
+      inWeeklyWindow: false,
+      fiveHCalibrated: false,
+      weeklyCalibrated: false,
+    };
+  }
+
   function formatHitBadge(s) {
     const hit = Number(s?.cacheHitPct) || 0;
-    const tier = hit >= 70 ? 'ok' : hit >= 30 ? 'warn' : 'cold';
+    const totalCtx = Number(s?.totalContext) || 0;
+    const qt = resolveStepQuotaTrace(s);
+    const isCold = (hit < 30 && totalCtx >= 20_000) || qt.step5hPct >= 2.0;
+    const isWarn = !isCold && (qt.step5hPct >= 0.4 || hit < 70);
+    const tier = isCold ? 'cold' : isWarn ? 'warn' : 'ok';
+
+    // When reply is inside the active window (or live stamped), show remaining 5h / Weekly %
+    // decreasing coherently toward the live Account Quota bars above.
+    const fiveHPart =
+      qt.rem5hPct !== null
+        ? `5h ${fmtQuotaPct(qt.rem5hPct, { allowSubPercent: false })}${
+            qt.step5hPct >= 0.5 ? ` (-${fmtQuotaPct(qt.step5hPct)})` : ''
+          }`
+        : `5h -${fmtQuotaPct(qt.cum5hPct)}`;
+    const wkPart =
+      qt.remWeeklyPct !== null
+        ? `Weekly ${fmtQuotaPct(qt.remWeeklyPct)}`
+        : `Weekly -${fmtQuotaPct(qt.cumWeeklyPct)}`;
+
     return {
-      text: `${hit.toFixed(0)}% reused`,
+      text: `${fiveHPart} · ${wkPart}${hit < 30 && totalCtx >= 20_000 ? ' · cold' : ''}`,
       cls: `hit-badge ${tier}`,
     };
   }
 
   function formatStepMetrics(s) {
+    const hit = Number(s?.cacheHitPct) || 0;
+    const qt = resolveStepQuotaTrace(s);
+    const impact = ` · -${fmtQuotaPct(qt.step5hPct)} 5h · -${fmtQuotaPct(qt.stepWeeklyPct)} weekly`;
     return {
-      reused: `${fmtGuideTokens(s?.cacheReadTokens)} reused`,
+      reused: `${fmtGuideTokens(s?.cacheReadTokens)} reused (${hit.toFixed(0)}%)`,
       fresh: ` · ${fmtGuideTokens(s?.freshTokens)} new`,
-      out: ` · ${fmtGuideTokens(s?.outputTokens)} reply`,
+      out: ` · ${fmtGuideTokens(s?.outputTokens)} reply${impact}`,
     };
+  }
+
+  function formatRepliesMeta(snap) {
+    const totalCount = snap?.modelSteps || (Array.isArray(snap?.steps) ? snap.steps.length : 0);
+    const qb = snap?.quotaBurn;
+    if (qb && typeof qb.session5hPct === 'number' && typeof qb.sessionWeeklyPct === 'number') {
+      const p5 = `${qb.fiveHCalibrated ? '' : '~'}${fmtQuotaPct(qb.session5hPct)}`;
+      const pw = `${qb.weeklyCalibrated ? '' : '~'}${fmtQuotaPct(qb.sessionWeeklyPct)}`;
+      return `(${totalCount} · 5h ${p5} · Weekly ${pw})`;
+    }
+    return `(${totalCount})`;
   }
 
   function buildStepChips(s) {
@@ -321,6 +448,13 @@
         key: 'compacted',
         cls: 'sig-chip compacted',
         text: s.manualCompact ? 'Manual /compact' : 'Compacted',
+      });
+    }
+    if (s.keepAlive) {
+      chips.push({
+        key: 'keepalive',
+        cls: 'sig-chip',
+        text: 'Keep-Alive',
       });
     }
     if (s.modelSwitched) {
@@ -538,14 +672,32 @@
       extra;
   }
 
-  function buildHitBadgeTooltip(s) {
+  function buildHitBadgeTooltip(s, snap = null) {
     if (!s) return '';
     const hit = Number(s.cacheHitPct) || 0;
-    return `<div class="tt-head"><span>Reply #${s.turnNum} reuse</span><span>${hit.toFixed(1)}%</span></div>` +
-      `<div class="tt-row"><span class="tt-k"><span class="sub-dot reused"></span>Reused</span><span class="tt-v">${fmtExact(s.cacheReadTokens)}</span></div>` +
-      `<div class="tt-row"><span class="tt-k"><span class="sub-dot fresh"></span>New</span><span class="tt-v">${fmtExact(s.freshTokens)}</span></div>` +
-      `<div class="tt-row"><span class="tt-k">Total checked</span><span class="tt-v">${fmtExact(s.totalContext)}</span></div>` +
-      '<div class="tt-note">Share of this reply served from fast memory.</div>';
+    const burnCurrency = snap?.burnCurrency || null;
+    const qt = resolveStepQuotaTrace(s);
+    const stepCost = fmtBurnCurrency(s.costUsd, burnCurrency);
+    const cumCost = fmtBurnCurrency(s.cumulativeCostUsd, burnCurrency);
+    const rem5hRow =
+      qt.rem5hPct !== null
+        ? `<div class="tt-row"><span class="tt-k">5-hour left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.rem5hPct, { allowSubPercent: false })}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
+        : '';
+    const remWkRow =
+      qt.remWeeklyPct !== null
+        ? `<div class="tt-row"><span class="tt-k">Weekly left at #${s.turnNum}</span><span class="tt-v">${fmtQuotaPct(qt.remWeeklyPct)}${qt.stamped ? ' (live)' : ' (projected)'}</span></div>`
+        : '';
+    const calNote =
+      qt.fiveHCalibrated || qt.weeklyCalibrated
+        ? 'Calibrated against your live Antigravity 5-hour / Weekly quota.'
+        : 'Estimated from model weights — auto-calibrates once your live quota moves.';
+    return `<div class="tt-head"><span>Reply #${s.turnNum} Quota Impact</span><span>-${fmtQuotaPct(qt.step5hPct)} 5h · -${fmtQuotaPct(qt.stepWeeklyPct)} weekly</span></div>` +
+      rem5hRow +
+      remWkRow +
+      `<div class="tt-row"><span class="tt-k">Chat total through #${s.turnNum}</span><span class="tt-v">5h ${fmtQuotaPct(qt.cum5hPct)} · Weekly ${fmtQuotaPct(qt.cumWeeklyPct)}${cumCost ? ` (${esc(cumCost)})` : ''}</span></div>` +
+      `<div class="tt-row"><span class="tt-k"><span class="sub-dot reused"></span>Cached (${hit.toFixed(1)}%)</span><span class="tt-v">${fmtExact(s.cacheReadTokens)}</span></div>` +
+      `<div class="tt-row"><span class="tt-k"><span class="sub-dot fresh"></span>New + reply</span><span class="tt-v">${fmtExact(s.freshTokens)} new · ${fmtExact(s.outputTokens)} out${stepCost ? ` · ${esc(stepCost)}` : ''}</span></div>` +
+      `<div class="tt-note">${esc(calNote)}</div>`;
   }
 
   function buildMediaTooltip(s) {
@@ -586,7 +738,7 @@
     if (ttKey === 'media-summary') return buildMediaSummaryTooltip(snap);
     if (ttKey === 'helpers') return buildHelpersTooltip(snap);
     if (ttKey === 'bar') return buildStepChartTooltip(step);
-    if (ttKey === 'hit') return buildHitBadgeTooltip(step);
+    if (ttKey === 'hit') return buildHitBadgeTooltip(step, snap);
     if (ttKey === 'media') return buildMediaTooltip(step);
     if (ttKey === 'payload') return buildPayloadTooltip(step);
     if (ttKey === 'tools-more') return buildToolsMoreTooltip(step);
@@ -600,6 +752,7 @@
     formatStepDelta,
     formatHitBadge,
     formatStepMetrics,
+    formatRepliesMeta,
     buildStepChips,
     buildTooltipHtml,
     buildCtxLimitTooltip,

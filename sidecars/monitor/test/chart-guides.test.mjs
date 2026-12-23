@@ -499,7 +499,7 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
     assert.equal(compactPill.textContent, 'Auto-compact · ~320k');
     assert.equal(
       advice.textContent,
-      'Getting heavy · good time to /compact (same task) or start a fresh chat (new topic).'
+      'Getting heavy · good time for Instant Handoff (same task) or a fresh chat (new topic).'
     );
 
     dispatchPointer(heavyPill, 'pointerover', { clientX: 240, clientY: 390 });

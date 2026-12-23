@@ -16,6 +16,17 @@ import {
   statSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
+import { computeStepBurn, loadPricingCatalog, resolveModelMeta } from './stats-aggregator.mjs';
+
+const _modelMetaCache = new Map();
+function getCachedPricingMeta(modelName) {
+  const key = String(modelName || '').trim().toLowerCase();
+  if (_modelMetaCache.has(key)) return _modelMetaCache.get(key);
+  const meta = resolveModelMeta(modelName, '', loadPricingCatalog());
+  if (_modelMetaCache.size > 128) _modelMetaCache.clear();
+  _modelMetaCache.set(key, meta);
+  return meta;
+}
 
 const MAX_CACHE_ENTRIES = 128;
 const MAX_HELPER_CACHE_ENTRIES = 2048;
@@ -407,6 +418,23 @@ function matchesCompactText(raw) {
   return COMPACT_COMMAND_RE.test(stripped);
 }
 
+function isKeepAliveInput(obj) {
+  if (!obj || typeof obj !== 'object') return false;
+  if (obj.type && obj.type !== 'USER_INPUT') return false;
+  for (const field of [obj.content, obj.text]) {
+    if (typeof field !== 'string') continue;
+    const raw = field.trim();
+    if (!raw) continue;
+    if (raw.includes('[Context Monitor Cache Keep-Alive]')) return true;
+    const stripped = raw
+      .replace(/^<USER_REQUEST>\s*/i, '')
+      .replace(/\s*<\/USER_REQUEST>\s*$/i, '')
+      .trim();
+    if (/^\[ka\](?:\s|$)/i.test(stripped)) return true;
+  }
+  return false;
+}
+
 /**
  * Return true when a USER_INPUT record (or user message) invokes `/compact`.
  * @param {object|string} obj
@@ -605,6 +633,11 @@ function createParserState() {
     totalFreshInput: 0,
     totalCacheRead: 0,
     totalOutput: 0,
+    totalBilledEq: 0,
+    totalUncachedEq: 0,
+    totalCostUsd: 0,
+    totalSavingsUsd: 0,
+    hasPricedSteps: false,
     totalToolCalls: 0,
     totalToolReturns: 0,
     totalMediaItems: 0,
@@ -731,6 +764,7 @@ function processLine(state, line) {
     if (isManualCompactInput(obj)) {
       state.pendingManualCompact = true;
     }
+    state.pendingKeepAlive = isKeepAliveInput(obj);
     collectMedia(state, obj.media);
     return;
   }
@@ -817,6 +851,28 @@ function processLine(state, line) {
     const stepMediaCount = state.pendingMediaCount;
     const stepMediaTypes = [...state.pendingMediaTypes];
 
+    const stepKeepAlive = Boolean(state.pendingKeepAlive);
+    state.pendingKeepAlive = false;
+
+    const tsMs = obj.created_at ? Date.parse(obj.created_at) || 0 : 0;
+    const burn = computeStepBurn(
+      {
+        inputTokens: step.fresh,
+        cacheReadTokens: step.cachedTok,
+        outputTokens: step.outTok,
+        model: step.stepModel,
+        timestampMs: tsMs,
+      },
+      getCachedPricingMeta(step.stepModel)
+    );
+    state.totalBilledEq += burn.billedEqTokens;
+    state.totalUncachedEq += burn.uncachedEqTokens;
+    if (typeof burn.costUsd === 'number') {
+      state.totalCostUsd += burn.costUsd;
+      state.totalSavingsUsd += burn.savingsUsd;
+      state.hasPricedSteps = true;
+    }
+
     state.steps.push({
       stepIndex,
       turnNum,
@@ -830,9 +886,20 @@ function processLine(state, line) {
       totalContext: step.totalContext,
       outputTokens: step.outTok,
       cacheHitPct: Math.round(cacheHitPct * 10) / 10,
+      billedEqTokens: burn.billedEqTokens,
+      uncachedEqTokens: burn.uncachedEqTokens,
+      effectiveSavePct: burn.effectiveSavePct,
+      cacheWeight: burn.cacheWeight,
+      outputWeight: burn.outputWeight,
+      costUsd: burn.costUsd !== null ? Math.round(burn.costUsd * 1_000_000) / 1_000_000 : null,
+      cumulativeBilledEq: state.totalBilledEq,
+      cumulativeCostUsd: state.hasPricedSteps
+        ? Math.round(state.totalCostUsd * 1_000_000) / 1_000_000
+        : null,
       delta: step.delta,
       compacted: step.compacted,
       manualCompact: step.manualCompact,
+      keepAlive: stepKeepAlive,
       toolsCount: tools.length,
       tools: tools.slice(0, 8),
       toolReturnsCount: stepToolReturns,
@@ -884,7 +951,7 @@ function buildSnapshot(state) {
   const positiveDeltas = [];
   for (let i = Math.max(1, steps.length - 10); i < steps.length; i += 1) {
     const s = steps[i];
-    if (!s.compacted && s.delta > 0) positiveDeltas.push(s.delta);
+    if (!s.compacted && !s.keepAlive && s.delta > 0) positiveDeltas.push(s.delta);
   }
   const avgStepDelta =
     positiveDeltas.length > 0
@@ -915,6 +982,14 @@ function buildSnapshot(state) {
       cacheRead: state.totalCacheRead,
       totalInput: totalInputAll,
       output: state.totalOutput,
+      billedEqTokens: state.totalBilledEq,
+      uncachedEqTokens: state.totalUncachedEq,
+      effectiveSavePct:
+        state.totalUncachedEq > 0
+          ? Math.round(((state.totalUncachedEq - state.totalBilledEq) / state.totalUncachedEq) * 1000) / 10
+          : 0,
+      costUsd: state.hasPricedSteps ? Math.round(state.totalCostUsd * 1_000_000) / 1_000_000 : null,
+      savingsUsd: state.hasPricedSteps ? Math.round(state.totalSavingsUsd * 1_000_000) / 1_000_000 : 0,
       sessionCacheHitPct,
       warmCacheHitPct,
       toolCalls: state.totalToolCalls,

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
- * Antigravity Plugin Lifecycle Hook for Context Monitor Budget Alerts.
+ * Antigravity Plugin Lifecycle Hook for Context Monitor Budget Alerts &
+ * Long-Command Prompt-Cache Heartbeats.
  *
- * Warning-only: fires non-blocking native desktop toasts + sound effects when
- * approaching or crossing your configured token target, even when the Context
- * Monitor side pane is hidden or closed. Always returns `{}` so prompts are
- * never blocked and conversation cache prefixes are never altered.
+ * - PreInvocation / PostInvocation: warning-only native toasts + SFX (plus
+ *   optional stale cold-cache confirmation popup).
+ * - PreToolUse (run_command): optional cache-heartbeat cap on
+ *   NotificationTimeoutSeconds for large contexts (skips daemons & subagents).
+ * - Stop: optional schedule() heartbeat chaining while a non-daemon background
+ *   command is still running, capped per turn; otherwise turn-complete alert.
  */
 import { readFileSync } from 'node:fs';
 import { evaluateHookEvent } from '../sidecars/monitor/budget-guard.mjs';
@@ -29,12 +32,20 @@ function main() {
     }
   }
 
+  const isPreToolUse =
+    payload?.hookEventName === 'PreToolUse' ||
+    Boolean(payload?.toolCall && typeof payload.toolCall === 'object');
+  let result = isPreToolUse ? { decision: 'allow' } : {};
   try {
-    evaluateHookEvent(payload);
+    const outcome = evaluateHookEvent(payload);
+    if (outcome?.result && typeof outcome.result === 'object') {
+      result = outcome.result;
+    }
   } catch {
     // Always fail open so a hook issue never interferes with Antigravity.
+    result = isPreToolUse ? { decision: 'allow' } : {};
   }
-  process.stdout.write('{}\n');
+  process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
 main();

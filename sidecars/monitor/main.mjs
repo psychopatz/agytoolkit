@@ -18,6 +18,7 @@ const service = createMonitorService({
   getDefaultConversationId: () => app.config?.conversationId,
   getDefaultProjectId: () => app.config?.projectId,
   enableUpdateCheck: process.env.CONTEXT_MONITOR_DISABLE_UPDATE_CHECK !== '1',
+  enableKeepAliveTimer: true,
 });
 
 app.page('/', () => {
@@ -48,6 +49,9 @@ app.api('/api/stats/preferences', (data) => service.handleStatsPreferencesUpdate
 app.api('/api/budget', () => service.handleBudgetGet(), 'GET');
 app.api('/api/budget', (data) => service.handleBudgetUpdate(data), 'POST');
 app.api('/api/budget/test-alert', (data) => service.handleBudgetTestAlert(data), 'POST');
+app.api('/api/keep-alive/ping', (data) => service.handleKeepAlivePing(data), 'POST');
+app.api('/api/keep-alive/hold', (data) => service.handleKeepAliveHold(data), 'POST');
+app.api('/api/keep-alive/reset', (data) => service.handleKeepAliveReset(data), 'POST');
 app.api('/api/quota', () => service.handleQuotaGet(), 'GET');
 app.api('/api/quota/refresh', () => service.handleQuotaRefresh(), 'POST');
 app.api('/api/models', () => service.handleModelsGet(), 'GET');
@@ -56,7 +60,13 @@ app.api('/api/handoff/smart', (data) => service.handleHandoffSmart(data), 'POST'
 app.api('/api/handoff/status', (data) => service.handleHandoffStatus(data), 'GET');
 app.api('/api/handoff/cancel', (data) => service.handleHandoffCancel(data), 'POST');
 app.api('/api/handoff/launch', (data) => service.handleHandoffLaunch(data), 'POST');
-app.api('/api/compact', (data) => service.handleCompact(data), 'POST');
+app.api('/api/handoff/copy', (data) => service.handleHandoffCopy(data), 'POST');
+app.api('/api/handoff/api-config', () => service.handleHandoffApiConfigGet(), 'GET');
+app.api('/api/handoff/api-config', (data) => service.handleHandoffApiConfigUpdate(data), 'POST');
+app.api('/api/handoff/polish', (data) => service.handleHandoffPolish(data), 'POST');
+app.api('/api/handoff/polish/start', (data) => service.handleHandoffPolishStart(data), 'POST');
+app.api('/api/handoff/polish/status', (data) => service.handleHandoffPolishStatus(data), 'GET');
+app.api('/api/handoff/polish/cancel', (data) => service.handleHandoffPolishCancel(data), 'POST');
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');

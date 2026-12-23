@@ -24,6 +24,17 @@
         Context
       </button>
       <button
+        id="tab-btn-handoff"
+        class="cm-tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="cm-tab-handoff"
+        data-main-tab="handoff"
+      >
+        Handoff
+      </button>
+      <button
         id="tab-btn-usage"
         class="cm-tab-btn"
         type="button"
@@ -33,6 +44,17 @@
         data-main-tab="usage"
       >
         Usage
+      </button>
+      <button
+        id="tab-btn-settings"
+        class="cm-tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="cm-tab-settings"
+        data-main-tab="settings"
+      >
+        Settings
       </button>
     </nav>
 
@@ -44,17 +66,6 @@
             <h1 id="conv-title" class="conv-title">Current Conversation</h1>
             <div class="header-pills">
               <button
-                id="handoff-pill"
-                class="handoff-pill hidden"
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                aria-controls="handoff-popover"
-                title="Handoff to a fresh chat (Instant 0-token or Smart LLM)"
-              >
-                <span>Handoff</span>
-              </button>
-              <button
                 id="notify-toggle-btn"
                 class="notify-toggle-btn hidden"
                 type="button"
@@ -63,12 +74,20 @@
                 title="Desktop notifications &amp; sound: ON (click to mute)"
               ></button>
               <button
+                id="keepalive-hold-btn"
+                class="hold-pill hidden"
+                type="button"
+                aria-pressed="false"
+                title="Temporarily hold prompt cache warm while testing (auto-stops on your next reply)"
+              >
+                <span class="hold-dot" aria-hidden="true"></span>
+                <span id="keepalive-hold-text">Hold</span>
+              </button>
+              <button
                 id="budget-pill"
                 class="budget-pill hidden"
                 type="button"
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                aria-controls="budget-popover"
+                title="Open Settings"
               >
                 <span class="budget-dot" aria-hidden="true"></span>
                 <span id="budget-pill-text">300k warn</span>
@@ -122,7 +141,7 @@
               </svg>
               <span id="heads-up-heading">Getting close to auto-compact</span>
             </div>
-            <button id="heads-up-compact-btn" class="heads-up-compact-btn" type="button" title="Send /compact to the active conversation">Run /compact</button>
+            <button id="heads-up-handoff-btn" class="heads-up-handoff-btn" type="button" title="Generate a 0-token Instant Handoff for a fresh chat">Instant Handoff</button>
           </div>
           <p id="heads-up-copy" class="heads-up-body"></p>
         </section>
@@ -245,6 +264,15 @@
           <div id="chart-advice" class="guide-advice"></div>
         </section>
 
+        <!-- Account Quota (compact single-line per model family) -->
+        <section id="quota-card" class="card quota-card hidden" aria-label="Account quota">
+          <div class="card-head quota-card-head">
+            <span class="plain-label">Account quota</span>
+            <button id="quota-refresh-btn" class="quota-refresh-icon" type="button" title="Refresh account quota" aria-label="Refresh account quota">↻</button>
+          </div>
+          <div id="quota-body" class="quota-list"></div>
+        </section>
+
         <!-- Recent Replies -->
         <section class="card steps-card">
           <div class="card-head steps-card-head">
@@ -259,7 +287,12 @@
       </div>
     </div>
 
-    <!-- Tab 2: In-Depth Local Usage Statistics (lazy-loaded on click) -->
+    <!-- Tab 2: Dedicated Handoff Studio (0-token local + optional streaming Gemini API with Thinking) -->
+    <div id="cm-tab-handoff" class="cm-tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-handoff">
+      <div id="handoff-studio" class="handoff-studio"></div>
+    </div>
+
+    <!-- Tab 3: In-Depth Local Usage Statistics (lazy-loaded on click) -->
     <div id="cm-tab-usage" class="cm-tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-usage">
       <header class="stats-header">
         <div class="stats-brand">
@@ -481,11 +514,10 @@
       </div>
     </div>
 
-    <!-- Compact Circular Quota Ring Footer (shared across both tabs) -->
-    <section id="quota-card" class="quota-footer hidden" aria-label="Account quota">
-      <div id="quota-body" class="quota-ring-strip"></div>
-      <button id="quota-refresh-btn" class="quota-refresh-icon" type="button" title="Refresh account quota" aria-label="Refresh account quota">↻</button>
-    </section>
+    <!-- Tab 4: Unified Settings -->
+    <div id="cm-tab-settings" class="cm-tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-settings">
+      <div id="settings-studio" class="settings-studio"></div>
+    </div>
 
     <footer class="cm-footer muted small">
       <span id="plugin-version">Context Monitor</span>
@@ -500,18 +532,6 @@
     class="update-popover hidden"
     role="dialog"
     aria-labelledby="update-popover-title"
-  ></section>
-  <section
-    id="budget-popover"
-    class="update-popover budget-popover hidden"
-    role="dialog"
-    aria-labelledby="budget-popover-title"
-  ></section>
-  <section
-    id="handoff-popover"
-    class="update-popover handoff-popover hidden"
-    role="dialog"
-    aria-labelledby="handoff-popover-title"
   ></section>
 
   <script src="/ui-utils.js?v={{VERSION}}"></script>

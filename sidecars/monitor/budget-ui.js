@@ -1,6 +1,22 @@
 (() => {
   const TARGET_PRESETS = [150_000, 200_000, 250_000, 300_000, 400_000];
   const WARN_PRESETS = [0.7, 0.8, 0.9];
+  const KEEP_ALIVE_MIN_PRESETS = [80_000, 120_000, 150_000, 200_000];
+  const KEEP_ALIVE_INTERVAL_PRESETS = [
+    { sec: 95, label: '95s' },
+    { sec: 120, label: '2m' },
+    { sec: 150, label: '2.5m' },
+    { sec: 180, label: '3m' },
+  ];
+  const KEEP_ALIVE_MAX_PINGS_PRESETS = [1, 2, 3, 4, 5];
+  const API_MODELS = [
+    'gemini-2.5-flash',
+    'gemini-flash-latest',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-flash-lite-latest',
+  ];
 
   const sharedUi = globalThis.__ContextMonitorUiUtils || {};
   const esc =
@@ -21,6 +37,14 @@
     return String(Math.round(n));
   }
 
+  function fmtSecShort(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return r > 0 ? `${m}m ${r}s` : `${m}m`;
+  }
+
   function createBudgetUi(env = {}) {
     const win = env.window ?? (typeof window !== 'undefined' ? window : undefined);
     const doc = env.document ?? win?.document ?? (typeof document !== 'undefined' ? document : undefined);
@@ -30,13 +54,20 @@
       typeof env.getFetch === 'function'
         ? env.getFetch
         : () => env.fetch ?? win.sidecar?.fetch?.bind(win.sidecar) ?? win.fetch?.bind(win);
-    const onOpen = typeof env.onOpen === 'function' ? env.onOpen : null;
+    const getConvId =
+      typeof env.getConvId === 'function' ? env.getConvId : () => win.sidecar?.conversationId || '';
+    const onRequestSettingsTab =
+      typeof env.onRequestSettingsTab === 'function' ? env.onRequestSettingsTab : null;
     const onTriggerPoll = typeof env.onTriggerPoll === 'function' ? env.onTriggerPoll : null;
+    const onApiConfigChanged =
+      typeof env.onApiConfigChanged === 'function' ? env.onApiConfigChanged : null;
 
     const pill = doc.getElementById('budget-pill');
     const pillText = doc.getElementById('budget-pill-text');
     const notifyBtn = doc.getElementById('notify-toggle-btn');
-    const popover = doc.getElementById('budget-popover');
+    const holdBtn = doc.getElementById('keepalive-hold-btn');
+    const holdText = doc.getElementById('keepalive-hold-text');
+    const studioRoot = doc.getElementById('settings-studio');
 
     const BELL_ON_SVG =
       '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
@@ -51,10 +82,21 @@
       '</svg>';
 
     let destroyed = false;
-    let open = false;
+    let tabActive = false;
+    let settingsSection = 'context'; // 'context' | 'alerts' | 'api'
     let currentBudget = null;
+    let currentKeepAlive = null;
     let busy = false;
     let statusNote = '';
+    let statusTone = ''; // '' | 'ok' | 'err'
+
+    let keepAlivePromptDraft = '';
+    let keepAlivePromptDirty = false;
+
+    let apiCfg = { configured: false, source: 'none', maskedKey: '', model: 'gemini-2.5-flash' };
+    let apiCfgLoaded = false;
+    let apiKeyDraft = '';
+    let apiModelDraft = 'gemini-2.5-flash';
 
     function isNotifyActive(cfg) {
       return Boolean(cfg && cfg.enabled && (cfg.desktopToast || cfg.soundEffects));
@@ -83,8 +125,35 @@
       if (notifyBtn.innerHTML !== icon) notifyBtn.innerHTML = icon;
     }
 
+    function syncHoldButton() {
+      if (!holdBtn || !holdText) return;
+      const cfg = currentBudget?.config;
+      const hasConv = Boolean(currentKeepAlive?.conversationId || getConvId());
+      if (!cfg || !cfg.enabled || !hasConv) {
+        holdBtn.classList.add('hidden');
+        return;
+      }
+      holdBtn.classList.remove('hidden');
+      const holding = Boolean(currentKeepAlive?.holdActive);
+      const sent = Number(currentKeepAlive?.pingsSent) || 0;
+      const max = Number(currentKeepAlive?.maxPings) || cfg.cacheKeepAliveMaxPings || 4;
+      const label = holding
+        ? typeof currentKeepAlive?.nextPingInSec === 'number' && currentKeepAlive.state === 'armed'
+          ? `Hold ${sent}/${max} · ${fmtSecShort(currentKeepAlive.nextPingInSec)}`
+          : `Hold ${sent}/${max}`
+        : 'Hold';
+      if (holdText.textContent !== label) holdText.textContent = label;
+      holdBtn.classList.toggle('is-holding', holding);
+      holdBtn.disabled = busy;
+      holdBtn.setAttribute('aria-pressed', holding ? 'true' : 'false');
+      holdBtn.title = holding
+        ? `Holding prompt cache warm (${sent}/${max} pings, every ${fmtSecShort(cfg.cacheKeepAliveIntervalSec)}). Auto-stops on your next reply — click to stop now.`
+        : `Click before a test run to keep cache warm with minimal "${cfg.cacheKeepAlivePrompt || '[ka] .'}" pings every ${fmtSecShort(cfg.cacheKeepAliveIntervalSec)} (max ${max}, auto-stops when you reply).`;
+    }
+
     function syncPill() {
       syncNotifyButton();
+      syncHoldButton();
       if (!pill || !pillText) return;
       const cfg = currentBudget?.config;
       if (!cfg) {
@@ -93,43 +162,106 @@
       }
       pill.classList.remove('hidden');
       const level = currentBudget?.level || 'ok';
-      const label = cfg.enabled ? `${fmtK(cfg.capTokens)} warn` : 'Alerts off';
+      const tags = [];
+      if (cfg.enabled) {
+        tags.push(`${fmtK(cfg.capTokens)} warn`);
+        if (cfg.cacheKeepAlive) tags.push('Wake-Up');
+        else if (cfg.staleContextGuard) tags.push('Guard');
+      } else {
+        tags.push('Alerts off');
+      }
+      const label = tags.join(' · ');
       if (pillText.textContent !== label) pillText.textContent = label;
       pill.classList.toggle('is-warn', Boolean(cfg.enabled && level === 'warn'));
       pill.classList.toggle('is-cap', Boolean(cfg.enabled && level === 'cap'));
       pill.classList.toggle('is-off', !cfg.enabled);
-      pill.setAttribute('aria-expanded', open ? 'true' : 'false');
       pill.title = cfg.enabled
-        ? `Warning-only alert target: ${fmtK(cfg.capTokens)} (warn at ${fmtK(cfg.warnTokens)})`
-        : 'Context budget alerts are turned off';
+        ? `Open Settings · Target: ${fmtK(cfg.capTokens)} · Wake-Up: ${cfg.cacheKeepAlive ? 'ON' : 'OFF'} · Popup Guard: ${cfg.staleContextGuard ? 'ON' : 'OFF'}`
+        : 'Open Settings (alerts & guards are currently off)';
     }
 
-    function positionPopover() {
-      if (!open || !popover || !pill) return;
-      const vw = win.innerWidth || 400;
-      const vh = win.innerHeight || 600;
-      const pad = 8;
-      const anchor = pill.getBoundingClientRect();
-      const pop = popover.getBoundingClientRect();
-      const w = pop.width || 270;
-      const h = pop.height || 220;
-
-      let left = anchor.right - w;
-      left = Math.max(pad, Math.min(left, vw - w - pad));
-      let top = anchor.bottom + 6;
-      if (top + h > vh - pad && anchor.top - h - 6 >= pad) {
-        top = anchor.top - h - 6;
+    function resolveKeepAlivePill(cfg, ka) {
+      const holding = Boolean(ka?.holdActive);
+      if (!cfg.enabled || (!cfg.cacheKeepAlive && !holding)) {
+        return { text: 'Off', cls: 'is-off', detail: 'Leave off for normal work and use the header Hold button before test runs, or enable passive auto wake-up.' };
       }
-      popover.style.left = `${Math.round(left)}px`;
-      popover.style.top = `${Math.round(top)}px`;
+      const st = ka?.state || 'waiting_threshold';
+      const sent = Number(ka?.pingsSent) || 0;
+      const max = Number(ka?.maxPings) || cfg.cacheKeepAliveMaxPings || 4;
+      if (st === 'armed') {
+        const nextTxt =
+          typeof ka?.nextPingInSec === 'number'
+            ? ka.nextPingInSec === 0
+              ? 'ping due'
+              : `next in ${fmtSecShort(ka.nextPingInSec)}`
+            : 'watching';
+        return {
+          text: `${holding ? 'Holding' : 'Armed'} · ${sent}/${max}`,
+          cls: 'is-armed',
+          detail: `${holding ? 'Test-run Hold active' : 'Active chat is warm'} (${nextTxt}). Auto-stops on your next reply or at ${max} pings.`,
+        };
+      }
+      if (st === 'pinging') {
+        return { text: `Pinging · ${sent}/${max}`, cls: 'is-armed', detail: 'Sending minimal cache wake-up ping…' };
+      }
+      if (st === 'model_skipped') {
+        return { text: 'Skipped (long TTL)', cls: 'is-off', detail: ka?.reason || 'Helium-only enabled; Neon stays warm 10m+ on its own.' };
+      }
+      if (st === 'busy') {
+        return { text: `Paused · ${sent}/${max}`, cls: 'is-off', detail: ka?.reason || 'Paused while chat is generating.' };
+      }
+      if (st === 'cap_reached') {
+        return { text: `Cap ${sent}/${max}`, cls: 'is-warn', detail: ka?.reason || 'Ping cap reached — resets automatically on your next prompt.' };
+      }
+      if (st === 'cache_missed') {
+        return { text: 'Disarmed', cls: 'is-warn', detail: ka?.reason || 'Auto-disarmed after cache miss — resets on your next prompt.' };
+      }
+      if (st === 'error_disarmed') {
+        return { text: 'Paused (error)', cls: 'is-warn', detail: ka?.reason || 'Auto-disarmed after a ping error — resets on your next prompt.' };
+      }
+      if (st === 'already_cold') {
+        return { text: 'Skipped (cold)', cls: 'is-off', detail: ka?.reason || 'Already idle past warm window.' };
+      }
+      if (st === 'unavailable') {
+        return { text: 'Unavailable', cls: 'is-warn', detail: ka?.reason || 'Antigravity Language Server RPC unavailable.' };
+      }
+      return {
+        text: `Waiting ≥${fmtK(cfg.cacheKeepAliveMinTokens)}`,
+        cls: 'is-off',
+        detail: ka?.reason || `Arms automatically once chat reaches ${fmtK(cfg.cacheKeepAliveMinTokens)} tokens.`,
+      };
     }
 
-    function renderPopover() {
-      if (!popover || !open) return;
-      const cfg = currentBudget?.config;
-      if (!cfg) return;
+    function renderSwitchRow({ key, title, tag = '', desc = '', checked = false }) {
+      const tagHtml = tag ? `<span class="settings-row-tag">${esc(tag)}</span>` : '';
+      return [
+        '<label class="settings-row is-toggle">',
+        '<div class="settings-row-copy">',
+        `<span class="settings-row-title">${esc(title)}${tagHtml}</span>`,
+        desc ? `<span class="settings-row-desc">${esc(desc)}</span>` : '',
+        '</div>',
+        '<span class="cm-switch">',
+        `<input type="checkbox" role="switch" data-budget-toggle="${esc(key)}"${checked ? ' checked' : ''}${busy ? ' disabled' : ''}>`,
+        '<span class="cm-switch-track" aria-hidden="true"></span>',
+        '</span>',
+        '</label>',
+      ].join('');
+    }
 
-      const presetButtons = TARGET_PRESETS.map((val) => {
+    function renderSettings() {
+      if (!studioRoot || !tabActive) return;
+      const cfg = currentBudget?.config;
+      if (!cfg) {
+        studioRoot.innerHTML =
+          '<section class="empty-card"><div class="empty-icon">⚙</div><h2>Loading settings…</h2><p>Connecting to Context Monitor sidecar.</p></section>';
+        return;
+      }
+
+      if (!keepAlivePromptDirty) {
+        keepAlivePromptDraft = cfg.cacheKeepAlivePrompt || '';
+      }
+
+      const targetButtons = TARGET_PRESETS.map((val) => {
         const active = cfg.capTokens === val ? ' is-active' : '';
         return `<button type="button" class="budget-chip${active}" data-budget-cap="${val}"${busy ? ' disabled' : ''}>${esc(fmtK(val))}</button>`;
       }).join('');
@@ -140,64 +272,328 @@
         return `<button type="button" class="budget-chip${active}" data-budget-warn="${ratio}"${busy ? ' disabled' : ''}>${pct}%</button>`;
       }).join('');
 
-      const noteHtml = statusNote
-        ? `<div class="budget-pop-note">${esc(statusNote)}</div>`
+      const kaMinButtons = KEEP_ALIVE_MIN_PRESETS.map((val) => {
+        const active = cfg.cacheKeepAliveMinTokens === val ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-ka-min="${val}"${busy ? ' disabled' : ''}>${esc(fmtK(val))}</button>`;
+      }).join('');
+
+      const kaIntButtons = KEEP_ALIVE_INTERVAL_PRESETS.map(({ sec, label }) => {
+        const active = cfg.cacheKeepAliveIntervalSec === sec ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-ka-interval="${sec}"${busy ? ' disabled' : ''}>${esc(label)}</button>`;
+      }).join('');
+
+      const kaMaxButtons = KEEP_ALIVE_MAX_PINGS_PRESETS.map((val) => {
+        const active = cfg.cacheKeepAliveMaxPings === val ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-ka-max="${val}"${busy ? ' disabled' : ''}>${val}×</button>`;
+      }).join('');
+
+      const kaBadge = resolveKeepAlivePill(cfg, currentKeepAlive);
+      const kaCanReset = Boolean(
+        currentKeepAlive &&
+          ((currentKeepAlive.pingsSent || 0) > 0 ||
+            currentKeepAlive.state === 'cap_reached' ||
+            currentKeepAlive.state === 'cache_missed' ||
+            currentKeepAlive.state === 'error_disarmed')
+      );
+      const hasConv = Boolean(currentKeepAlive?.conversationId || getConvId());
+      const alertsMuted = !cfg.desktopToast && !cfg.soundEffects;
+
+      const apiModels = [...API_MODELS];
+      if (apiModelDraft && !apiModels.includes(apiModelDraft)) {
+        apiModels.unshift(apiModelDraft);
+      }
+      const apiModelOptions = apiModels
+        .map((m) => `<option value="${esc(m)}"${m === apiModelDraft ? ' selected' : ''}>${esc(m)}</option>`)
+        .join('');
+
+      const statusHtml = statusNote
+        ? `<span class="settings-status-pill${statusTone ? ` is-${statusTone}` : ''}">${esc(statusNote)}</span>`
         : '';
 
-      popover.innerHTML = [
-        '<div class="update-pop-head">',
-        '<span id="budget-popover-title" class="update-pop-title">Context Warning Target</span>',
-        '<button type="button" class="update-pop-close" data-budget-action="close" aria-label="Close">×</button>',
-        '</div>',
-        '<p class="update-pop-desc">Warning-only alerts (never blocks prompts). Fires native desktop toast &amp; sound even when this panel is closed.</p>',
-        '<div class="budget-section">',
-        `<div class="budget-row-label"><span>Target</span><span class="mono">${esc(fmtK(cfg.capTokens))} (warn at ${esc(fmtK(cfg.warnTokens))})</span></div>`,
-        `<div class="budget-chip-row">${presetButtons}</div>`,
-        '</div>',
-        '<div class="budget-section">',
-        '<div class="budget-row-label"><span>Early warning</span><span class="mono">' +
-          `${Math.round(cfg.warnRatio * 100)}% of target</span></div>`,
-        `<div class="budget-chip-row">${warnButtons}</div>`,
-        '</div>',
-        '<div class="budget-toggles">',
-        `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="enabled"${cfg.enabled ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Enable budget warnings</span></label>`,
-        `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="desktopToast"${cfg.desktopToast ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Native desktop toast</span></label>`,
-        `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="soundEffects"${cfg.soundEffects ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Sound effects</span></label>`,
-        `<label class="budget-toggle"><input type="checkbox" data-budget-toggle="quotaAlerts"${cfg.quotaAlerts ? ' checked' : ''}${busy ? ' disabled' : ''}><span>Low-quota alerts (${cfg.quotaWarnRemainingPct}% / ${cfg.quotaCriticalRemainingPct}%)</span></label>`,
-        '</div>',
-        noteHtml,
-        '<div class="update-pop-actions">',
-        `<button type="button" class="update-btn primary" data-budget-action="test-alert"${busy ? ' disabled' : ''}>Test toast &amp; sound</button>`,
+      const subtabBar = [
+        '<div class="settings-subtabs" role="tablist" aria-label="Settings sections">',
+        `<button type="button" class="settings-subtab-btn${settingsSection === 'context' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'context' ? 'true' : 'false'}" data-settings-tab="context">Context &amp; Cache</button>`,
+        `<button type="button" class="settings-subtab-btn${settingsSection === 'alerts' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'alerts' ? 'true' : 'false'}" data-settings-tab="alerts">Alerts</button>`,
+        `<button type="button" class="settings-subtab-btn${settingsSection === 'api' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'api' ? 'true' : 'false'}" data-settings-tab="api">Handoff API</button>`,
         '</div>',
       ].join('');
 
-      positionPopover();
+      const contextSectionHtml = [
+        // Card 1: Context Target & Warning Thresholds
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Context target</span>',
+        `<span class="settings-badge-pill mono">${esc(fmtK(cfg.capTokens))} · warn ${esc(fmtK(cfg.warnTokens))}</span>`,
+        '</div>',
+        '<div class="settings-group">',
+        renderSwitchRow({
+          key: 'enabled',
+          title: 'Context warnings & hooks',
+          desc: 'Master toggle for context warnings, heartbeat hooks, and optional stale popup guard.',
+          checked: Boolean(cfg.enabled),
+        }),
+        '<div class="settings-control-row">',
+        '<div class="settings-row-copy">',
+        '<span class="settings-row-title">Target cap</span>',
+        '<span class="settings-row-desc">Notify when chat approaches or passes this size</span>',
+        '</div>',
+        `<div class="budget-chip-row">${targetButtons}</div>`,
+        '</div>',
+        '<div class="settings-control-row">',
+        '<div class="settings-row-copy">',
+        '<span class="settings-row-title">Early warning</span>',
+        `<span class="settings-row-desc">Fires at ${esc(fmtK(cfg.warnTokens))} (${Math.round(cfg.warnRatio * 100)}% of target)</span>`,
+        '</div>',
+        `<div class="budget-chip-row">${warnButtons}</div>`,
+        '</div>',
+        '</div>',
+        '</section>',
+
+        // Card 2: Cache Protection (Keep-Alive, Test-Run Hold, Command Heartbeat & Stale Guard)
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Cache protection</span>',
+        `<span class="keepalive-pill ${kaBadge.cls}">${esc(kaBadge.text)}</span>`,
+        '</div>',
+        '<div class="settings-group">',
+        renderSwitchRow({
+          key: 'cacheKeepAlive',
+          title: 'Auto cache wake-up ping',
+          tag: 'Experimental',
+          desc: kaBadge.detail,
+          checked: Boolean(cfg.cacheKeepAlive),
+        }),
+        '<div class="settings-subpanel">',
+        renderSwitchRow({
+          key: 'cacheKeepAliveHeliumOnly',
+          title: 'Helium-only auto wake-up',
+          tag: 'Recommended',
+          desc: 'Skip Neon & long-TTL models during passive auto wake-up (header Hold still works on any model).',
+          checked: cfg.cacheKeepAliveHeliumOnly !== false,
+        }),
+        '<div class="settings-preset-grid">',
+        '<div class="budget-section">',
+        `<div class="budget-row-label"><span>Arm at context</span><span class="mono">&ge; ${esc(fmtK(cfg.cacheKeepAliveMinTokens))}</span></div>`,
+        `<div class="budget-chip-row">${kaMinButtons}</div>`,
+        '</div>',
+        '<div class="budget-section">',
+        `<div class="budget-row-label"><span>Idle interval</span><span class="mono">${esc(fmtSecShort(cfg.cacheKeepAliveIntervalSec))}</span></div>`,
+        `<div class="budget-chip-row">${kaIntButtons}</div>`,
+        '</div>',
+        '<div class="budget-section">',
+        `<div class="budget-row-label"><span>Max pings</span><span class="mono">${cfg.cacheKeepAliveMaxPings} max</span></div>`,
+        `<div class="budget-chip-row">${kaMaxButtons}</div>`,
+        '</div>',
+        '</div>',
+        '<div class="budget-section">',
+        '<label class="budget-row-label" for="settings-ka-prompt"><span>Wake-up prompt</span><span class="muted">Zero-tool 1-char reply</span></label>',
+        '<div class="settings-inline-row">',
+        `<input id="settings-ka-prompt" class="handoff-input" type="text" value="${esc(keepAlivePromptDraft)}"${busy ? ' disabled' : ''}>`,
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="save-ka-prompt"${busy ? ' disabled' : ''}>Save</button>`,
+        '</div>',
+        '</div>',
+        '<div class="handoff-btn-row" style="margin-top:0">',
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="ka-toggle-hold"${busy || !hasConv ? ' disabled' : ''}>${currentKeepAlive?.holdActive ? 'Stop Hold' : 'Start Test-Run Hold'}</button>`,
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="ka-ping-now"${busy || !hasConv ? ' disabled' : ''}>Ping Now</button>`,
+        kaCanReset
+          ? `<button type="button" class="update-btn update-btn-ghost" data-settings-action="ka-reset"${busy ? ' disabled' : ''}>Reset Cap</button>`
+          : '',
+        '</div>',
+        '</div>',
+        renderSwitchRow({
+          key: 'commandHeartbeat',
+          title: 'Long-command heartbeat hook',
+          tag:
+            cfg.commandHeartbeatHeliumOnly !== false
+              ? `${cfg.commandHeartbeatHeliumSec ?? 100}s · Helium only`
+              : `${cfg.commandHeartbeatHeliumSec ?? 100}s Helium · ${cfg.commandHeartbeatDefaultSec ?? 180}s other`,
+          desc: `Caps NotificationTimeoutSeconds on run_command and chains up to ${cfg.commandHeartbeatMaxChains ?? 4} schedule() wake-ups when context ≥${fmtK(cfg.commandHeartbeatMinTokens ?? 80_000)} (skips daemons).`,
+          checked: cfg.commandHeartbeat !== false,
+        }),
+        cfg.commandHeartbeat !== false
+          ? [
+              '<div class="settings-subpanel">',
+              renderSwitchRow({
+                key: 'commandHeartbeatHeliumOnly',
+                title: 'Helium-only command heartbeat',
+                tag: 'Recommended',
+                desc: 'Avoids hook argument notices on Neon (which stays warm 10m+ on its own).',
+                checked: cfg.commandHeartbeatHeliumOnly !== false,
+              }),
+              '</div>',
+            ].join('')
+          : '',
+        renderSwitchRow({
+          key: 'staleContextGuard',
+          title: 'Stale cold-cache confirmation popup',
+          tag: `≥${fmtK(cfg.staleMinTokens)}`,
+          desc: 'Ask before sending to an already-idle chat so you can copy a 0-token handoff instead.',
+          checked: Boolean(cfg.staleContextGuard),
+        }),
+        '</div>',
+        '</section>',
+      ].join('');
+
+      const alertsSectionHtml = [
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Notifications &amp; SFX</span>',
+        `<span class="settings-badge-pill${alertsMuted ? ' is-warn' : ' is-ok'}">${
+          alertsMuted
+            ? 'All muted'
+            : cfg.desktopToast && cfg.soundEffects
+              ? 'Toasts & audio ON'
+              : cfg.soundEffects
+                ? 'Audio only'
+                : 'Toasts only'
+        }</span>`,
+        '</div>',
+        '<div class="settings-group">',
+        renderSwitchRow({
+          key: 'desktopToast',
+          title: 'Native desktop toasts',
+          desc: 'Show OS notifications even when the Context Monitor side pane is hidden.',
+          checked: Boolean(cfg.desktopToast),
+        }),
+        renderSwitchRow({
+          key: 'soundEffects',
+          title: 'Sound effects',
+          desc: 'Master switch for alert chimes and cache-miss SFX.',
+          checked: Boolean(cfg.soundEffects),
+        }),
+        '</div>',
+        alertsMuted
+          ? '<div class="settings-muted-banner">Both toasts and sound are muted — enable either switch above to receive the triggers below.</div>'
+          : '',
+        `<div class="settings-group${alertsMuted ? ' is-dimmed' : ''}">`,
+        renderSwitchRow({
+          key: 'cacheMissAlerts',
+          title: 'Cache-miss SFX & alert',
+          tag: `<${cfg.cacheMissMaxHitPct ?? 30}% · ≥${fmtK(cfg.cacheMissMinTokens ?? 20_000)}`,
+          desc: 'Play descending chime whenever a reply misses cache and reruns cold.',
+          checked: cfg.cacheMissAlerts !== false,
+        }),
+        renderSwitchRow({
+          key: 'quotaAlerts',
+          title: 'Low-quota alerts',
+          tag: `${cfg.quotaWarnRemainingPct}% / ${cfg.quotaCriticalRemainingPct}%`,
+          desc: 'Warn once per reset window when 5-hour or weekly quota runs low.',
+          checked: Boolean(cfg.quotaAlerts),
+        }),
+        renderSwitchRow({
+          key: 'turnStatusAlerts',
+          title: 'Chat generating & complete toasts',
+          desc: 'Silent toast on turn start and chime when the model finishes.',
+          checked: cfg.turnStatusAlerts !== false,
+        }),
+        '</div>',
+        '<div class="settings-actions-row">',
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="test-alert"${busy ? ' disabled' : ''}>Test toast &amp; sound</button>`,
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="test-cache-miss"${busy ? ' disabled' : ''}>Preview cache-miss SFX</button>`,
+        '</div>',
+        '</section>',
+      ].join('');
+
+      const apiSectionHtml = [
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Handoff Gemini API</span>',
+        `<span class="settings-badge-pill${apiCfg.configured ? ' is-ok' : ''}">${
+          apiCfg.configured
+            ? esc(apiCfg.source === 'env' ? 'Env key active' : `Saved · ${apiCfg.maskedKey}`)
+            : 'Local only (0 tok)'
+        }</span>`,
+        '</div>',
+        '<div class="settings-row-desc">Optional BYOK polish for Handoff Studio (0 Antigravity quota). Sends only a stripped summary spine, never full logs.</div>',
+        '<div class="settings-api-grid">',
+        `<input id="settings-api-key-input" class="handoff-input" type="password" autocomplete="off" placeholder="AIza… (stored locally, chmod 600)" value="${esc(apiKeyDraft)}"${busy ? ' disabled' : ''}>`,
+        `<select id="settings-api-model-select" class="handoff-select"${busy ? ' disabled' : ''}>${apiModelOptions}</select>`,
+        '</div>',
+        '<div class="settings-actions-row">',
+        `<button type="button" class="update-btn update-btn-primary" data-settings-action="api-save"${busy ? ' disabled' : ''}>Save API Config</button>`,
+        apiCfg.source === 'file'
+          ? `<button type="button" class="update-btn update-btn-ghost" data-settings-action="api-clear"${busy ? ' disabled' : ''}>Clear Key</button>`
+          : '',
+        '</div>',
+        '</section>',
+      ].join('');
+
+      const activeSectionHtml =
+        settingsSection === 'alerts'
+          ? alertsSectionHtml
+          : settingsSection === 'api'
+            ? apiSectionHtml
+            : contextSectionHtml;
+
+      studioRoot.innerHTML = [
+        '<header class="settings-header">',
+        '<div class="handoff-studio-title-wrap">',
+        '<h2 class="handoff-studio-title">Settings</h2>',
+        '<span class="handoff-studio-sub">Context, cache protection, alerts &amp; Handoff API</span>',
+        '</div>',
+        statusHtml,
+        '</header>',
+        subtabBar,
+        activeSectionHtml,
+      ].join('');
     }
 
-    function close(restoreFocus = false) {
-      if (!open) return;
-      open = false;
+    async function ensureApiConfigLoaded() {
+      if (apiCfgLoaded) return;
+      const f = getFetch();
+      if (!f) return;
+      try {
+        const res = await f('/api/handoff/api-config', { method: 'GET' });
+        const data = await res?.json?.();
+        if (data?.ok && data.config) {
+          apiCfg = data.config;
+          apiModelDraft = data.config.model || 'gemini-2.5-flash';
+          apiCfgLoaded = true;
+          onApiConfigChanged?.(apiCfg);
+          if (tabActive) renderSettings();
+        }
+      } catch {
+        // Optional feature.
+      }
+    }
+
+    async function ensureBudgetLoaded() {
+      if (currentBudget?.config) return;
+      const f = getFetch();
+      if (!f) return;
+      try {
+        const res = await f('/api/budget', { method: 'GET' });
+        const data = await res?.json?.();
+        if (data?.config) {
+          currentBudget = { ...(currentBudget || {}), config: data.config };
+          syncPill();
+          if (tabActive) renderSettings();
+        }
+      } catch {
+        // Ignore.
+      }
+    }
+
+    function activateSettingsTab() {
+      tabActive = true;
       statusNote = '';
-      popover?.classList.add('hidden');
-      syncPill();
-      if (restoreFocus) pill?.focus?.();
+      statusTone = '';
+      void ensureBudgetLoaded();
+      void ensureApiConfigLoaded();
+      renderSettings();
     }
 
-    function openPopover() {
-      if (!currentBudget?.config || !popover) return;
-      onOpen?.();
-      open = true;
-      popover.classList.remove('hidden');
-      syncPill();
-      renderPopover();
+    function deactivateSettingsTab() {
+      tabActive = false;
     }
 
-    async function patchBudget(patch) {
+    async function patchBudget(patch, customOkNote = 'Saved') {
       const f = getFetch();
       if (!f || busy) return;
       busy = true;
       statusNote = 'Saving…';
-      renderPopover();
+      statusTone = '';
+      renderSettings();
       try {
         const res = await f('/api/budget', {
           method: 'POST',
@@ -207,46 +603,204 @@
         const data = await res?.json?.();
         if (data?.config) {
           currentBudget = { ...(currentBudget || {}), config: data.config };
-          statusNote = 'Saved';
+          if ('cacheKeepAlivePrompt' in patch) {
+            keepAlivePromptDraft = data.config.cacheKeepAlivePrompt || '';
+            keepAlivePromptDirty = false;
+          }
+          statusNote = customOkNote;
+          statusTone = 'ok';
         } else {
           statusNote = 'Save failed';
+          statusTone = 'err';
         }
         onTriggerPoll?.();
       } catch {
         statusNote = 'Save failed';
+        statusTone = 'err';
       } finally {
         busy = false;
         syncPill();
-        renderPopover();
+        renderSettings();
       }
     }
 
-    async function sendTestAlert() {
+    async function sendTestAlert(level = 'warn') {
       const f = getFetch();
       if (!f || busy) return;
       busy = true;
-      statusNote = 'Sending test alert…';
-      renderPopover();
+      statusNote = level === 'cache_miss' ? 'Playing cache-miss SFX…' : 'Sending test alert…';
+      statusTone = '';
+      renderSettings();
       try {
         const res = await f('/api/budget/test-alert', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ level: 'warn' }),
+          body: JSON.stringify({ level }),
         });
         const data = await res?.json?.();
-        statusNote = data?.ok ? 'Sent desktop toast & sound' : 'Alert disabled or unavailable';
+        statusNote = data?.ok
+          ? level === 'cache_miss'
+            ? 'Played cache-miss SFX'
+            : 'Sent desktop toast & sound'
+          : 'Alert disabled or unavailable';
+        statusTone = data?.ok ? 'ok' : 'err';
       } catch {
         statusNote = 'Could not send test alert';
+        statusTone = 'err';
       } finally {
         busy = false;
-        renderPopover();
+        renderSettings();
+      }
+    }
+
+    async function toggleKeepAliveHold() {
+      const f = getFetch();
+      const convId = currentKeepAlive?.conversationId || getConvId();
+      if (!f || busy || !convId) return;
+      const nextActive = !Boolean(currentKeepAlive?.holdActive);
+      busy = true;
+      statusNote = nextActive ? 'Arming test-run Hold…' : 'Stopping Hold…';
+      statusTone = '';
+      syncHoldButton();
+      renderSettings();
+      try {
+        const res = await f('/api/keep-alive/hold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: convId, active: nextActive }),
+        });
+        const data = await res?.json?.();
+        if (data?.ok) {
+          if (data.status) currentKeepAlive = data.status;
+          statusNote = nextActive ? 'Cache Hold armed for test run' : 'Cache Hold stopped';
+          statusTone = 'ok';
+          onTriggerPoll?.();
+        } else {
+          statusNote = data?.error || 'Could not toggle Hold';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Could not toggle Hold';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        syncPill();
+        renderSettings();
+      }
+    }
+
+    async function triggerKeepAlivePingNow() {
+      const f = getFetch();
+      if (!f || busy) return;
+      busy = true;
+      statusNote = 'Sending wake-up ping…';
+      statusTone = '';
+      renderSettings();
+      try {
+        const res = await f('/api/keep-alive/ping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: currentKeepAlive?.conversationId || getConvId() }),
+        });
+        const data = await res?.json?.();
+        if (data?.ok) {
+          if (data.status) currentKeepAlive = data.status;
+          statusNote = 'Wake-up ping sent';
+          statusTone = 'ok';
+          onTriggerPoll?.();
+        } else {
+          statusNote = data?.error || 'Wake-up ping failed';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Wake-up ping failed';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
+      }
+    }
+
+    async function resetKeepAliveCap() {
+      const f = getFetch();
+      if (!f || busy) return;
+      busy = true;
+      statusNote = 'Resetting cap…';
+      statusTone = '';
+      renderSettings();
+      try {
+        const res = await f('/api/keep-alive/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: currentKeepAlive?.conversationId || getConvId() }),
+        });
+        const data = await res?.json?.();
+        if (data?.ok) {
+          if (data.status) currentKeepAlive = data.status;
+          statusNote = 'Ping cap reset';
+          statusTone = 'ok';
+          onTriggerPoll?.();
+        } else {
+          statusNote = 'Reset failed';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Reset failed';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
+      }
+    }
+
+    async function saveApiKeyConfig(clearKey = false) {
+      const f = getFetch();
+      if (!f || busy) return;
+      busy = true;
+      statusNote = clearKey ? 'Clearing API key…' : 'Saving API config…';
+      statusTone = '';
+      renderSettings();
+      try {
+        const body = clearKey
+          ? { clearKey: true, model: apiModelDraft }
+          : {
+              ...(apiKeyDraft.trim() ? { apiKey: apiKeyDraft.trim() } : {}),
+              model: apiModelDraft,
+            };
+        const res = await f('/api/handoff/api-config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res?.json?.();
+        if (data?.ok && data.config) {
+          apiCfg = data.config;
+          apiModelDraft = data.config.model || apiModelDraft;
+          apiKeyDraft = '';
+          apiCfgLoaded = true;
+          onApiConfigChanged?.(apiCfg);
+          statusNote = clearKey
+            ? 'API key cleared'
+            : apiCfg.configured
+              ? `Saved (${apiCfg.model})`
+              : 'Model saved';
+          statusTone = 'ok';
+        } else {
+          statusNote = data?.error || 'Could not save API config';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Could not save API config';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
       }
     }
 
     function onPillClick(e) {
       e?.stopPropagation?.();
-      if (open) close(false);
-      else openPopover();
+      onRequestSettingsTab?.();
     }
 
     function onNotifyBtnClick(e) {
@@ -254,80 +808,170 @@
       const cfg = currentBudget?.config;
       if (!cfg || busy) return;
       const turningOn = !isNotifyActive(cfg);
-      patchBudget(
+      void patchBudget(
         turningOn
           ? { enabled: true, desktopToast: true, soundEffects: true }
-          : { desktopToast: false, soundEffects: false }
+          : { desktopToast: false, soundEffects: false },
+        turningOn ? 'Notifications ON' : 'Notifications muted'
       );
     }
 
-    function onPopoverClick(e) {
+    function onHoldBtnClick(e) {
+      e?.stopPropagation?.();
+      void toggleKeepAliveHold();
+    }
+
+    function onStudioClick(e) {
       const btn = e?.target?.closest?.('button');
       if (!btn) return;
-      const action = btn.getAttribute('data-budget-action');
-      if (action === 'close') {
-        close(true);
+      const subtab = btn.getAttribute('data-settings-tab');
+      if (subtab && (subtab === 'context' || subtab === 'alerts' || subtab === 'api')) {
+        if (settingsSection !== subtab) {
+          settingsSection = subtab;
+          renderSettings();
+        }
         return;
       }
+      const action = btn.getAttribute('data-settings-action');
       if (action === 'test-alert') {
-        sendTestAlert();
+        void sendTestAlert('warn');
         return;
       }
+      if (action === 'test-cache-miss') {
+        void sendTestAlert('cache_miss');
+        return;
+      }
+      if (action === 'save-ka-prompt') {
+        void patchBudget({ cacheKeepAlivePrompt: keepAlivePromptDraft }, 'Wake-up prompt saved');
+        return;
+      }
+      if (action === 'ka-toggle-hold') {
+        void toggleKeepAliveHold();
+        return;
+      }
+      if (action === 'ka-ping-now') {
+        void triggerKeepAlivePingNow();
+        return;
+      }
+      if (action === 'ka-reset') {
+        void resetKeepAliveCap();
+        return;
+      }
+      if (action === 'api-save') {
+        void saveApiKeyConfig(false);
+        return;
+      }
+      if (action === 'api-clear') {
+        void saveApiKeyConfig(true);
+        return;
+      }
+
       const cap = btn.getAttribute('data-budget-cap');
       if (cap) {
-        patchBudget({ capTokens: Number(cap), enabled: true });
+        void patchBudget({ capTokens: Number(cap), enabled: true });
         return;
       }
       const warn = btn.getAttribute('data-budget-warn');
       if (warn) {
-        patchBudget({ warnRatio: Number(warn) });
+        void patchBudget({ warnRatio: Number(warn) });
+        return;
+      }
+      const kaMin = btn.getAttribute('data-ka-min');
+      if (kaMin) {
+        void patchBudget({ cacheKeepAliveMinTokens: Number(kaMin) });
+        return;
+      }
+      const kaInt = btn.getAttribute('data-ka-interval');
+      if (kaInt) {
+        void patchBudget({ cacheKeepAliveIntervalSec: Number(kaInt) });
+        return;
+      }
+      const kaMax = btn.getAttribute('data-ka-max');
+      if (kaMax) {
+        void patchBudget({ cacheKeepAliveMaxPings: Number(kaMax) });
       }
     }
 
-    function onPopoverChange(e) {
-      const input = e?.target?.closest?.('input[data-budget-toggle]');
+    function onStudioChange(e) {
+      const target = e?.target;
+      if (!target) return;
+      if (target.id === 'settings-api-model-select') {
+        apiModelDraft = String(target.value || 'gemini-2.5-flash');
+        return;
+      }
+      const input = target.closest?.('input[data-budget-toggle]');
       if (!input) return;
       const key = input.getAttribute('data-budget-toggle');
       if (!key) return;
-      patchBudget({ [key]: Boolean(input.checked) });
+      const val = Boolean(input.checked);
+      const patch =
+        val &&
+        (key === 'cacheKeepAlive' ||
+          key === 'commandHeartbeat' ||
+          key === 'staleContextGuard' ||
+          key === 'cacheMissAlerts')
+          ? { enabled: true, [key]: true }
+          : { [key]: val };
+      void patchBudget(patch);
     }
 
-    function onDocClick(e) {
-      if (!open) return;
-      if (popover?.contains?.(e?.target) || pill?.contains?.(e?.target)) return;
-      close(false);
+    function onStudioInput(e) {
+      const target = e?.target;
+      if (!target) return;
+      if (target.id === 'settings-ka-prompt') {
+        keepAlivePromptDraft = String(target.value || '');
+        keepAlivePromptDirty = true;
+      } else if (target.id === 'settings-api-key-input') {
+        apiKeyDraft = String(target.value || '');
+      }
     }
 
     pill?.addEventListener('click', onPillClick);
     notifyBtn?.addEventListener('click', onNotifyBtnClick);
-    popover?.addEventListener('click', onPopoverClick);
-    popover?.addEventListener('change', onPopoverChange);
-    doc.addEventListener('click', onDocClick);
+    holdBtn?.addEventListener('click', onHoldBtnClick);
+    studioRoot?.addEventListener('click', onStudioClick);
+    studioRoot?.addEventListener('change', onStudioChange);
+    studioRoot?.addEventListener('input', onStudioInput);
 
-    function sync(budget) {
+    function sync(budget, keepAlive = null) {
       if (destroyed) return;
       currentBudget = budget && typeof budget === 'object' ? budget : null;
+      if (keepAlive !== undefined) {
+        currentKeepAlive = keepAlive && typeof keepAlive === 'object' ? keepAlive : null;
+      }
       syncPill();
-      if (open) renderPopover();
+      if (tabActive && !busy) {
+        const activeId = doc.activeElement?.id || '';
+        const editingInput =
+          activeId === 'settings-ka-prompt' ||
+          activeId === 'settings-api-key-input' ||
+          activeId === 'settings-api-model-select';
+        if (!editingInput) {
+          renderSettings();
+        }
+      }
     }
 
     function destroy() {
       if (destroyed) return;
       destroyed = true;
-      open = false;
+      tabActive = false;
       pill?.removeEventListener('click', onPillClick);
       notifyBtn?.removeEventListener('click', onNotifyBtnClick);
-      popover?.removeEventListener('click', onPopoverClick);
-      popover?.removeEventListener('change', onPopoverChange);
-      doc.removeEventListener('click', onDocClick);
+      holdBtn?.removeEventListener('click', onHoldBtnClick);
+      studioRoot?.removeEventListener('click', onStudioClick);
+      studioRoot?.removeEventListener('change', onStudioChange);
+      studioRoot?.removeEventListener('input', onStudioInput);
     }
 
     return {
       sync,
-      open: openPopover,
-      close,
-      isOpen: () => open,
-      reposition: positionPopover,
+      activateSettingsTab,
+      deactivateSettingsTab,
+      open: activateSettingsTab,
+      close: deactivateSettingsTab,
+      isOpen: () => false,
+      reposition: () => {},
       destroy,
     };
   }

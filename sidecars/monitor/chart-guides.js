@@ -267,7 +267,7 @@
 
     if (adviceEl) {
       const adviceText = layout?.includeGuides
-        ? 'Getting heavy · good time to /compact (same task) or start a fresh chat (new topic).'
+        ? 'Getting heavy · good time for Instant Handoff (same task) or a fresh chat (new topic).'
         : `Chart is zoomed to recent replies; guide lines appear as your chat approaches ${heavyLabel}.`;
       setTextIfChanged(adviceEl, adviceText);
     }
@@ -316,7 +316,7 @@
       return `<div class="tt-head"><span>Getting heavy</span><span>${fmtGuideTokens(heavyAt)}</span></div>
         <div class="tt-row"><span class="tt-k">Basis</span><span class="tt-v">${esc(basisLabel)}</span></div>
         ${observedRow}
-        <div class="tt-note">Good time to run /compact to keep this task going, or start a fresh chat for a new topic.</div>`;
+        <div class="tt-note">Good time to use Instant Handoff to keep this task going, or start a fresh chat for a new topic.</div>`;
     }
 
     if (ttKey === 'guide-compact') {

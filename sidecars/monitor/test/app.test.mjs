@@ -719,7 +719,7 @@ test('keyboard focus stays on chart bars, step badges, #steps-toggle, and static
     const hit35 = dom.document.querySelector('.hit-badge[data-turn="35"]');
     hit35.focus();
     assert.equal(dom.document.activeElement, hit35);
-    assert.ok(tip.innerHTML.includes('Reply #35 reuse'));
+    assert.ok(tip.innerHTML.includes('Reply #35 Quota Impact'));
 
     nextSnapshot = {
       ...makeSnapshot({
@@ -1677,7 +1677,7 @@ test('dom-harness event bubbling & drop-focus fidelity and CSS/HTML Phase 2 cont
     assert.equal(xAxis.children[0].textContent, 'Reply #1');
     assert.equal(xAxis.children[1].textContent, 'Reply #2');
     assert.equal(row2.querySelector('.step-total').textContent, '40k');
-    assert.equal(row2.querySelector('.hit-badge').textContent, '80% reused');
+    assert.equal(row2.querySelector('.hit-badge').textContent, '5h -0.05% · Weekly -0.01%');
     assert.ok(row2.querySelector('.step-signals'));
   } finally {
     app.destroy();

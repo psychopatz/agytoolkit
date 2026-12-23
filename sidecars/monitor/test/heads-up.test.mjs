@@ -82,9 +82,9 @@ test('heads-up differentiates 1-chat vs 2+-chat honest copy and renders/clears w
   assert.equal(headingEl.textContent, 'Getting close to auto-compact');
   assert.equal(
     copyEl.textContent,
-    'Auto-compact happened around ~212k on this model before. Run /compact to keep going on this task, or start a fresh chat for a new topic.'
+    'Auto-compact happened around ~212k on this model before. Use Instant Handoff to continue in a fresh chat cleanly, or start a new chat for the next topic.'
   );
-  assert.ok(copyEl.innerHTML.includes('<code>/compact</code>'));
+  assert.ok(copyEl.innerHTML.includes('<strong>Instant Handoff</strong>'));
   assert.equal(doc.activeElement, trigger);
 
   // 2+ observed chats -> "usually happens around ~<compact> on this model."
@@ -102,7 +102,7 @@ test('heads-up differentiates 1-chat vs 2+-chat honest copy and renders/clears w
   assert.equal(multiShown, true);
   assert.equal(
     copyEl.textContent,
-    'Auto-compact usually happens around ~320k on this model. Run /compact to keep going on this task, or start a fresh chat for a new topic.'
+    'Auto-compact usually happens around ~320k on this model. Use Instant Handoff to continue in a fresh chat cleanly, or start a new chat for the next topic.'
   );
 
   // Drop below heavyAt -> clears automatically

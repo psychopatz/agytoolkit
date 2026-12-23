@@ -59,8 +59,8 @@
         ? `Auto-compact happened around ~${approx} on this model before.`
         : `Auto-compact usually happens around ~${approx} on this model.`;
     const heading = 'Getting close to auto-compact';
-    const bodyHtml = `${esc(phrase)} Run <code>/compact</code> to keep going on this task, or start a fresh chat for a new topic.`;
-    const bodyText = `${phrase} Run /compact to keep going on this task, or start a fresh chat for a new topic.`;
+    const bodyHtml = `${esc(phrase)} Use <strong>Instant Handoff</strong> to continue in a fresh chat cleanly, or start a new chat for the next topic.`;
+    const bodyText = `${phrase} Use Instant Handoff to continue in a fresh chat cleanly, or start a new chat for the next topic.`;
     return {
       active: true,
       heading,

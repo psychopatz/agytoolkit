@@ -289,27 +289,58 @@ export function resolveModelMeta(
 }
 
 /**
- * Compute API-equivalent USD cost AND USD saved by prompt cache hits.
- * Cache savings = cacheReadTokens * max(0, inputRate - cacheRate) / 1M.
+ * Compute API-equivalent USD cost, USD saved by prompt cache hits, and weighted
+ * input-equivalent quota burn tokens (accounting for cache discount AND output
+ * token multiplier).
  */
-export function computeCallEconomicsUsd(call, modelMeta) {
-  const rate = activeRateAt(modelMeta?.pricingEntry, call?.timestampMs || 0);
-  if (!rate) return { costUsd: null, savingsUsd: 0 };
-
+export function computeStepBurn(call, modelMeta) {
   const input = Math.max(0, Number(call?.inputTokens) || 0);
   const cacheRead = Math.max(0, Number(call?.cacheReadTokens) || 0);
   const output = Math.max(0, Number(call?.outputTokens) || 0);
+  const rate = activeRateAt(modelMeta?.pricingEntry, call?.timestampMs || 0);
 
-  const costUsd = (input * rate.input + cacheRead * rate.cache + output * rate.output) / 1_000_000;
-  const savingsUsd =
-    cacheRead > 0 && rate.input > rate.cache
-      ? (cacheRead * (rate.input - rate.cache)) / 1_000_000
+  const modelLower = String(modelMeta?.modelId || call?.model || '').toLowerCase();
+  const isGemini4 = /gemini-?4|neon|helium|hydrogen|carbon|argon|helix/i.test(modelLower);
+  const cacheWeight =
+    rate && rate.input > 0 ? Math.max(0, rate.cache / rate.input) : isGemini4 ? 0.05 : 0.1;
+  const outputWeight =
+    rate && rate.input > 0 ? Math.max(1, rate.output / rate.input) : 5;
+
+  const billedEqTokens = Math.round(input + cacheRead * cacheWeight + output * outputWeight);
+  const uncachedEqTokens = Math.round(input + cacheRead + output * outputWeight);
+  const savedEqTokens = Math.max(0, uncachedEqTokens - billedEqTokens);
+  const effectiveSavePct =
+    uncachedEqTokens > 0
+      ? Math.round((savedEqTokens / uncachedEqTokens) * 1000) / 10
       : 0;
 
+  let costUsd = null;
+  let savingsUsd = 0;
+  if (rate) {
+    const c = (input * rate.input + cacheRead * rate.cache + output * rate.output) / 1_000_000;
+    const s =
+      cacheRead > 0 && rate.input > rate.cache
+        ? (cacheRead * (rate.input - rate.cache)) / 1_000_000
+        : 0;
+    costUsd = Number.isFinite(c) && c >= 0 ? c : null;
+    savingsUsd = Number.isFinite(s) && s >= 0 ? s : 0;
+  }
+
   return {
-    costUsd: Number.isFinite(costUsd) && costUsd >= 0 ? costUsd : null,
-    savingsUsd: Number.isFinite(savingsUsd) && savingsUsd >= 0 ? savingsUsd : 0,
+    billedEqTokens,
+    uncachedEqTokens,
+    savedEqTokens,
+    effectiveSavePct,
+    cacheWeight: Math.round(cacheWeight * 1000) / 1000,
+    outputWeight: Math.round(outputWeight * 100) / 100,
+    costUsd,
+    savingsUsd,
   };
+}
+
+export function computeCallEconomicsUsd(call, modelMeta) {
+  const { costUsd, savingsUsd } = computeStepBurn(call, modelMeta);
+  return { costUsd, savingsUsd };
 }
 
 export function toLocalDateKey(tsMs) {
