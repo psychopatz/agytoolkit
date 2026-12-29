@@ -69,6 +69,7 @@ app.api('/api/handoff/polish/start', (data) => service.handleHandoffPolishStart(
 app.api('/api/handoff/polish/status', (data) => service.handleHandoffPolishStatus(data), 'GET');
 app.api('/api/handoff/polish/cancel', (data) => service.handleHandoffPolishCancel(data), 'POST');
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
+app.api('/api/update/check', () => service.handleUpdateCheck(), 'POST');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');
 app.api('/api/storage-health', (data) => service.handleStorageHealthGet(data), 'GET');

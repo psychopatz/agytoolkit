@@ -1865,7 +1865,7 @@
           if (emptyIcon) emptyIcon.textContent = '⚠';
           $('empty-heading').textContent = 'Could not read conversation log';
           $('empty-sub').textContent =
-            'The local transcript exists on disk, but Context Monitor cannot read it cleanly. Check file permissions and readings will resume automatically once readable.';
+            'The local transcript exists on disk, but AgyToolkit cannot read it cleanly. Check file permissions and readings will resume automatically once readable.';
           if (emptyDetail) {
             if (snap.errorCode) {
               emptyDetail.textContent = snap.errorCode;
@@ -2002,7 +2002,7 @@
       if (text.textContent !== label) text.textContent = label;
       pill.title = ok
         ? 'Updates automatically'
-        : `Lost contact with Context Monitor${detail ? ` (${detail})` : ''}; retrying`;
+        : `Lost contact with AgyToolkit${detail ? ` (${detail})` : ''}; retrying`;
     }
 
     async function poll() {

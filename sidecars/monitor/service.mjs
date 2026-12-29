@@ -1873,6 +1873,18 @@ export function createMonitorService(options = {}) {
     return updater ? updater.getSnapshot() : createDisabledUpdateSnapshot(pluginVersion);
   }
 
+  async function handleUpdateCheck() {
+    if (!updater) {
+      return {
+        ok: false,
+        error: 'Update checks are disabled.',
+        update: createDisabledUpdateSnapshot(pluginVersion),
+      };
+    }
+    const update = await updater.checkNow();
+    return { ok: true, update };
+  }
+
   function handleUpdateApply() {
     if (!updater) {
       return {
@@ -1972,6 +1984,7 @@ export function createMonitorService(options = {}) {
     handleHandoffPolishStatus,
     handleHandoffPolishCancel,
     handleUpdateStatus,
+    handleUpdateCheck,
     handleUpdateApply,
     handleUpdateDismiss,
     handleStorageHealthGet,

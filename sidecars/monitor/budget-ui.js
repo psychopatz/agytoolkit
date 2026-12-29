@@ -560,7 +560,7 @@
       const cfg = currentBudget?.config;
       if (!cfg) {
         studioRoot.innerHTML =
-          '<section class="empty-card"><div class="empty-icon">⚙</div><h2>Loading settings…</h2><p>Connecting to Context Monitor sidecar.</p></section>';
+          '<section class="empty-card"><div class="empty-icon">⚙</div><h2>Loading settings…</h2><p>Connecting to AgyToolkit sidecar.</p></section>';
         return;
       }
 
@@ -835,6 +835,18 @@
         }),
         '</div>',
         '</section>',
+
+        // Card 4: Version & Manual Update Check
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Updates</span>',
+        '<span class="settings-badge-pill mono">psychopatz/agytoolkit</span>',
+        '</div>',
+        '<div class="settings-row-desc">Checks GitHub Releases automatically every 12h (git pull on clean clones, SHA-256 verified ZIP otherwise).</div>',
+        '<div class="settings-actions-row">',
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="check-updates"${busy ? ' disabled' : ''}>Check for Updates</button>`,
+        '</div>',
+        '</section>',
       ].join('');
 
       const alertsSectionHtml = [
@@ -855,7 +867,7 @@
         renderSwitchRow({
           key: 'desktopToast',
           title: 'Native desktop toasts',
-          desc: 'Show OS notifications even when the Context Monitor side pane is hidden.',
+          desc: 'Show OS notifications even when the AgyToolkit side pane is hidden.',
           checked: Boolean(cfg.desktopToast),
         }),
         renderSwitchRow({
@@ -1181,6 +1193,37 @@
       }
     }
 
+    async function checkUpdatesNow() {
+      const f = getFetch();
+      if (!f || busy) return;
+      busy = true;
+      statusNote = 'Checking GitHub releases…';
+      statusTone = '';
+      renderSettings();
+      try {
+        const res = await f('/api/update/check', { method: 'POST' });
+        const data = await res?.json?.();
+        const upd = data?.update;
+        if (data?.ok && upd?.state === 'available' && upd.latestVersion) {
+          statusNote = `Update available: v${upd.latestVersion}`;
+          statusTone = 'ok';
+          onTriggerPoll?.();
+        } else if (data?.ok) {
+          statusNote = `Up to date (v${upd?.currentVersion || '2.0.0'})`;
+          statusTone = 'ok';
+        } else {
+          statusNote = data?.error || 'Update check unavailable';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Update check failed';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
+      }
+    }
+
     async function sendTestAlert(level = 'warn') {
       const f = getFetch();
       if (!f || busy) return;
@@ -1469,6 +1512,10 @@
       }
       if (action === 'storage-confirm-clean-orphans') {
         void runStorageCleanup('clean-orphans');
+        return;
+      }
+      if (action === 'check-updates') {
+        void checkUpdatesNow();
         return;
       }
       if (action === 'test-alert') {
