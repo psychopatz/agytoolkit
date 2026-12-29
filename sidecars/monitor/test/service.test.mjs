@@ -35,7 +35,7 @@ function makeTempDir() {
 
 test('readPluginVersion and static/page handlers interpolate version and enforce no-store caching', () => {
   const version = readPluginVersion(MONITOR_DIR);
-  assert.equal(version, '1.8.2');
+  assert.equal(version, '2.0.0');
 
   const svc = createMonitorService({
     baseDir: MONITOR_DIR,
@@ -68,7 +68,7 @@ test('findAppDataDirs resolves ANTIGRAVITY_EXECUTABLE_DATA_DIR and geminiRoot cl
   const dir = makeTempDir();
   try {
     const appData = join(dir, 'antigravity');
-    const sidecarData = join(appData, 'sidecar_data', 'context-monitor');
+    const sidecarData = join(appData, 'sidecar_data', 'agytoolkit');
     mkdirSync(join(appData, 'brain'), { recursive: true });
     mkdirSync(sidecarData, { recursive: true });
 
@@ -499,7 +499,7 @@ test('hasBrainDir retains EACCES appData dirs and service reports unreadable emp
     if (CAN_TEST_CHMOD) {
       const restrictedRoot = join(dir, 'restricted-gemini');
       const appDataProtected = join(restrictedRoot, 'antigravity');
-      const sidecarData = join(appDataProtected, 'sidecar_data', 'context-monitor');
+      const sidecarData = join(appDataProtected, 'sidecar_data', 'agytoolkit');
       const brainDir = join(appDataProtected, 'brain');
       const convId = '88888888-0000-0000-0000-000000000001';
       mkdirSync(sidecarData, { recursive: true });
@@ -1129,7 +1129,7 @@ test('service exposes STATIC_ROUTES /updater-ui.js, folds update state into ETag
     const convId = '99999999-9999-9999-9999-999999999999';
     mkdirSync(join(appData, 'brain'), { recursive: true });
     mkdirSync(join(pluginRoot, 'sidecars', 'monitor'), { recursive: true });
-    writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'context-monitor', version: '1.3.0' }));
+    writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'agytoolkit', version: '1.3.0' }));
 
     // Default service leaves updater disabled/inert
     const inertSvc = createMonitorService({
@@ -1169,18 +1169,18 @@ test('service exposes STATIC_ROUTES /updater-ui.js, folds update state into ETag
             tag_name: 'v1.4.0',
             draft: false,
             prerelease: false,
-            html_url: 'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0',
+            html_url: 'https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0',
             body: 'Calm update',
             assets: [
               {
-                name: 'context-monitor.zip',
+                name: 'agytoolkit.zip',
                 browser_download_url:
-                  'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip',
+                  'https://github.com/psychopatz/agytoolkit/releases/download/v1.4.0/agytoolkit.zip',
               },
               {
-                name: 'context-monitor.zip.sha256',
+                name: 'agytoolkit.zip.sha256',
                 browser_download_url:
-                  'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip.sha256',
+                  'https://github.com/psychopatz/agytoolkit/releases/download/v1.4.0/agytoolkit.zip.sha256',
               },
             ],
           };
@@ -1267,7 +1267,7 @@ test('service exposes storage health, compaction rescue anchor, watchdog cancel,
     const childId = '77770000-0000-0000-0000-000000000002';
     const logsDir = join(appData, 'brain', convId, '.system_generated', 'logs');
     const childLogsDir = join(appData, 'brain', childId, '.system_generated', 'logs');
-    const eventsDir = join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+    const eventsDir = join(appData, 'sidecar_data', 'agytoolkit', 'monitor', 'events');
     mkdirSync(logsDir, { recursive: true });
     mkdirSync(childLogsDir, { recursive: true });
     mkdirSync(eventsDir, { recursive: true });
@@ -1315,7 +1315,7 @@ test('service exposes storage health, compaction rescue anchor, watchdog cancel,
       baseDir: MONITOR_DIR,
       appDataDirs: [appData],
       statsAntigravityDir: appData,
-      statsDataDir: join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'data'),
+      statsDataDir: join(appData, 'sidecar_data', 'agytoolkit', 'monitor', 'data'),
       eventsDir,
       budgetConfigPath: join(dir, 'budget.json'),
       getTitle: () => 'Guards Test',
@@ -1377,7 +1377,7 @@ test('service exposes storage health, compaction rescue anchor, watchdog cancel,
         baseDir: MONITOR_DIR,
         appDataDirs: [appData],
         statsAntigravityDir: appData,
-        statsDataDir: join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'data'),
+        statsDataDir: join(appData, 'sidecar_data', 'agytoolkit', 'monitor', 'data'),
         eventsDir,
         budgetConfigPath: join(dir, 'budget2.json'),
         getTitle: () => 'Clean Test',

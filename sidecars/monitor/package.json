@@ -1,8 +1,8 @@
 {
-  "name": "context_monitor",
-  "version": "1.8.2",
+  "name": "agytoolkit",
+  "version": "2.0.0",
   "type": "module",
-  "description": "Live context window and prompt-cache monitor sidecar for Antigravity",
+  "description": "Live context window, swarm telemetry, quota runway, and storage health sidecar for AgyToolkit",
   "scripts": {
     "test": "node --test test/*.test.mjs"
   }

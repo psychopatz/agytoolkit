@@ -1,5 +1,5 @@
 /**
- * Dedicated Storage Health Scanner & Safe Temp/Orphan Cleaner for Context Monitor.
+ * Dedicated Storage Health Scanner & Safe Temp/Orphan Cleaner for AgyToolkit.
  *
  * Strictly zero-dependency (Node.js 18+ built-ins).
  * - Walks `brain/<uuid>` and `conversations/<uuid>.db*` completely (no silent truncation)
@@ -267,8 +267,8 @@ export async function scanStorageHealth(options = {}) {
   const brainDir = options.brainDir || join(antigravityDir, 'brain');
   const conversationsDir = options.conversationsDir || join(antigravityDir, 'conversations');
   const summariesDbPath = options.summariesDbPath || join(antigravityDir, 'conversation_summaries.db');
-  const dataDir = options.dataDir || join(antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'data');
-  const eventsDir = options.eventsDir || join(antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+  const dataDir = options.dataDir || join(antigravityDir, 'sidecar_data', 'agytoolkit', 'monitor', 'data');
+  const eventsDir = options.eventsDir || join(antigravityDir, 'sidecar_data', 'agytoolkit', 'monitor', 'events');
   const activeConvId = String(options.activeConvId || '').trim().toLowerCase();
   const scratchMinAgeDays = Math.max(0, Number(options.scratchMinAgeDays ?? DEFAULT_SCRATCH_MIN_AGE_DAYS));
   const taskMinAgeDays = Math.max(0, Number(options.taskMinAgeDays ?? DEFAULT_TASK_LOG_MIN_AGE_DAYS));

@@ -2018,7 +2018,7 @@ test('updater UI covers UPD-01, UPD-02, UPD-05, UPD-06, UPD-07: pill, clamped po
     state: 'available',
     currentVersion: '1.3.0',
     latestVersion: '1.4.0',
-    releaseUrl: 'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0',
+    releaseUrl: 'https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0',
     releaseNotes: 'Adds verified one-click updater',
     installMode: 'zip',
     canAutoUpdate: true,
@@ -2163,7 +2163,7 @@ test('updater UI covers UPD-01, UPD-02, UPD-05, UPD-06, UPD-07: pill, clamped po
         ...updateAvailable,
         installMode: 'git_dirty',
         canAutoUpdate: false,
-        fallbackCommand: 'git -C "$HOME/.gemini/config/plugins/context-monitor" pull --ff-only',
+        fallbackCommand: 'git -C "$HOME/.gemini/config/plugins/agytoolkit" pull --ff-only',
       },
       etag: 'u-dirty',
     };
@@ -2174,7 +2174,7 @@ test('updater UI covers UPD-01, UPD-02, UPD-05, UPD-06, UPD-07: pill, clamped po
     assert.ok(copyBtn);
     copyBtn.dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     await clock.flushMicrotasks();
-    assert.deepEqual(copiedValues, ['git -C "$HOME/.gemini/config/plugins/context-monitor" pull --ff-only']);
+    assert.deepEqual(copiedValues, ['git -C "$HOME/.gemini/config/plugins/agytoolkit" pull --ff-only']);
     assert.equal(pop.querySelector('[data-upd-action="copy-cmd"]').textContent, 'Copied');
     await clock.advanceTime(1500);
     assert.equal(pop.querySelector('[data-upd-action="copy-cmd"]').textContent, 'Copy command');
@@ -2187,7 +2187,7 @@ test('updater UI covers UPD-01, UPD-02, UPD-05, UPD-06, UPD-07: pill, clamped po
     };
     await clock.advanceTime(1200);
     assert.equal(doc.getElementById('update-pill-text').textContent, 'Restarting…');
-    assert.ok(pop.innerHTML.includes('Restarting Context Monitor'));
+    assert.ok(pop.innerHTML.includes('Restarting AgyToolkit'));
 
     await clock.advanceTime(8000);
     assert.ok(pop.innerHTML.includes('Reload Antigravity'));
@@ -2235,7 +2235,7 @@ test('updater UI guards focusin/scroll coordination, stale in-flight poll regres
     state: 'available',
     currentVersion: '1.3.0',
     latestVersion: '1.4.0',
-    releaseUrl: 'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0',
+    releaseUrl: 'https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0',
     releaseNotes: '',
     installMode: 'zip',
     canAutoUpdate: true,

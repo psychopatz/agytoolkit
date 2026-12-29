@@ -30,7 +30,7 @@ import https from 'node:https';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
-export const SMART_HANDOFF_HEADER = '[Context Monitor Smart Handoff]';
+export const SMART_HANDOFF_HEADER = '[AgyToolkit Smart Handoff]';
 export const DEFAULT_GEMINI_API_MODEL = 'gemini-2.5-flash';
 export const GEMINI_API_MODEL_OPTIONS = Object.freeze([
   'gemini-2.5-flash',
@@ -994,7 +994,7 @@ export function resolveHandoffApiConfigPath(options = {}) {
     return String(process.env.CONTEXT_MONITOR_HANDOFF_API_PATH);
   }
   const home = options.homeDir || homedir();
-  return join(home, '.gemini', 'config', 'context-monitor-handoff-api.json');
+  return join(home, '.gemini', 'config', 'agytoolkit-handoff-api.json');
 }
 
 export function maskApiKey(key) {

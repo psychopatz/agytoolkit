@@ -1,5 +1,5 @@
 /**
- * Zero-dependency backend service layer for Context Monitor.
+ * Zero-dependency backend service layer for AgyToolkit.
  *
  * Extracted from main.mjs so route handlers, path discovery, ETag caching,
  * unreadable-log handling, and helper aggregation can be tested directly with
@@ -313,7 +313,7 @@ function createTitleFetcher() {
 }
 
 /**
- * Create pure handler functions for the Context Monitor HTTP/sidecar API.
+ * Create pure handler functions for the AgyToolkit HTTP/sidecar API.
  *
  * @param {object} [options]
  * @returns {{ pluginVersion: string, handlePage: () => object, handleStatic: (route: string) => object|null, handleContext: (data?: object) => object, whenScanReady: () => Promise<void> }}
@@ -476,7 +476,7 @@ export function createMonitorService(options = {}) {
         return join(cleanExec, 'monitor', 'events');
       }
       const dirs = resolveAppDataDirs();
-      return dirs[0] ? join(dirs[0], 'sidecar_data', 'context-monitor', 'monitor', 'events') : '';
+      return dirs[0] ? join(dirs[0], 'sidecar_data', 'agytoolkit', 'monitor', 'events') : '';
     };
     const runPrune = () => {
       const targetDir = resolveEventsDir();
@@ -718,7 +718,7 @@ export function createMonitorService(options = {}) {
         `stall-main:${convId}:${Math.floor(silentSec / thresholdSec)}`,
         'warn',
         `Chat stalled (${Math.round(silentSec / 60)}m silent)`,
-        'Still marked RUNNING with no transcript updates. Open Context Monitor to cancel cleanly.',
+        'Still marked RUNNING with no transcript updates. Open AgyToolkit to cancel cleanly.',
         cfg,
         180_000
       );
@@ -728,7 +728,7 @@ export function createMonitorService(options = {}) {
         `stall-worker:${top.id}:${Math.floor(top.silentSec / thresholdSec)}`,
         'warn',
         `Zombie worker detected (${top.role})`,
-        `${stalledWorkers.length} running worker${stalledWorkers.length === 1 ? '' : 's'} silent for ${Math.round(top.silentSec / 60)}m+. Cancel in Context Monitor.`,
+        `${stalledWorkers.length} running worker${stalledWorkers.length === 1 ? '' : 's'} silent for ${Math.round(top.silentSec / 60)}m+. Cancel in AgyToolkit.`,
         cfg,
         180_000
       );
@@ -757,7 +757,7 @@ export function createMonitorService(options = {}) {
     });
     const eventsDir =
       options.eventsDir ||
-      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+      join(paths.antigravityDir, 'sidecar_data', 'agytoolkit', 'monitor', 'events');
     const activeConvId = String(data?.conversationId || getDefaultConversationId() || '').trim();
     return { paths, eventsDir, activeConvId };
   }
@@ -1575,7 +1575,7 @@ export function createMonitorService(options = {}) {
       notifyPolishToast(
         'warn',
         `Handoff polish complete (${polished.model})`,
-        `${stats ? `${stats} · ` : ''}0 Antigravity quota. Review & copy in Context Monitor.`,
+        `${stats ? `${stats} · ` : ''}0 Antigravity quota. Review & copy in AgyToolkit.`,
         true
       );
     } else if (polished.configured !== false) {
@@ -1791,8 +1791,8 @@ export function createMonitorService(options = {}) {
       level === 'cache_miss'
         ? 'Cache miss — full rerun (preview)'
         : level === 'cap'
-          ? `Context Monitor Test (${capFmt} target reached)`
-          : `Context Monitor Test (nearing ${capFmt} target)`;
+          ? `AgyToolkit Test (${capFmt} target reached)`
+          : `AgyToolkit Test (nearing ${capFmt} target)`;
     const body =
       level === 'cache_miss'
         ? 'Sample cache-miss alert & custom descending SFX (triggers on cold reruns after turn 1).'

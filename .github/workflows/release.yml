@@ -63,10 +63,10 @@ jobs:
             exit 1
           fi
 
-      - name: Build context-monitor.zip
+      - name: Build agytoolkit.zip
         run: |
           STAGE=$(mktemp -d)
-          PKG="$STAGE/context-monitor"
+          PKG="$STAGE/agytoolkit"
           mkdir -p "$PKG/sidecars/monitor"
           cp plugin.json hooks.json README.md LICENSE "$PKG/"
           cp -R assets "$PKG/assets"
@@ -105,8 +105,8 @@ jobs:
              sidecars/monitor/updater-ui.js \
              sidecars/monitor/updater.mjs \
              "$PKG/sidecars/monitor/"
-          (cd "$STAGE" && zip -r "$GITHUB_WORKSPACE/context-monitor.zip" context-monitor)
-          sha256sum context-monitor.zip > context-monitor.zip.sha256
+          (cd "$STAGE" && zip -r "$GITHUB_WORKSPACE/agytoolkit.zip" agytoolkit)
+          sha256sum agytoolkit.zip > agytoolkit.zip.sha256
           rm -rf "$STAGE"
 
       - name: Publish GitHub Release
@@ -114,7 +114,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            context-monitor.zip \
-            context-monitor.zip.sha256 \
+            agytoolkit.zip \
+            agytoolkit.zip.sha256 \
             --title "$GITHUB_REF_NAME" \
             --generate-notes

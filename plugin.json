@@ -1,13 +1,13 @@
 {
-  "name": "context-monitor",
-  "displayName": "Context Monitor",
-  "description": "Real-time context window and prompt-cache hit monitor in the side pane, automatically tracking whichever conversation you are viewing.",
-  "version": "1.8.2",
+  "name": "agytoolkit",
+  "displayName": "AgyToolkit",
+  "description": "Real-time context window, cache health, swarm telemetry, quota runway, runtime guards, handoff studio, and storage health for Antigravity.",
+  "version": "2.0.0",
   "logo": "assets/logo.svg",
   "author": {
-    "name": "psychopatz (fork of Razvan Bugoi)",
+    "name": "psychopatz",
     "url": "https://github.com/psychopatz"
   },
-  "homepage": "https://github.com/psychopatz/antigravity-context-monitor",
-  "repository": "https://github.com/psychopatz/antigravity-context-monitor"
+  "homepage": "https://github.com/psychopatz/agytoolkit",
+  "repository": "https://github.com/psychopatz/agytoolkit"
 }

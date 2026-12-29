@@ -1829,7 +1829,7 @@
       }
 
       if (snap.pluginVersion) {
-        $('plugin-version').textContent = `Context Monitor v${snap.pluginVersion}`;
+        $('plugin-version').textContent = `AgyToolkit v${snap.pluginVersion}`;
       }
       updaterUi?.sync?.(snap.update ?? null, snap.pluginVersion || '');
       budgetUi?.sync?.(snap.budget ?? null, snap.keepAlive ?? null);

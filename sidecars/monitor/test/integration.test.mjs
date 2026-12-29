@@ -716,12 +716,12 @@ test('integration: unreadable->recovered main transcript clears ETag and unreada
 
 function buildIntegrationZip(version) {
   const files = [
-    ['context-monitor/plugin.json', JSON.stringify({ name: 'context-monitor', version }, null, 2)],
-    ['context-monitor/README.md', `# Context Monitor v${version}\n`],
-    ['context-monitor/sidecars/monitor/package.json', JSON.stringify({ name: 'context_monitor', version, type: 'module' })],
-    ['context-monitor/sidecars/monitor/main.mjs', `// main v${version}\n`],
-    ['context-monitor/sidecars/monitor/service.mjs', `// service v${version}\n`],
-    ['context-monitor/sidecars/monitor/index.html', `<!doctype html><title>v${version}</title>\n`],
+    ['agytoolkit/plugin.json', JSON.stringify({ name: 'agytoolkit', version }, null, 2)],
+    ['agytoolkit/README.md', `# Context Monitor v${version}\n`],
+    ['agytoolkit/sidecars/monitor/package.json', JSON.stringify({ name: 'context_monitor', version, type: 'module' })],
+    ['agytoolkit/sidecars/monitor/main.mjs', `// main v${version}\n`],
+    ['agytoolkit/sidecars/monitor/service.mjs', `// service v${version}\n`],
+    ['agytoolkit/sidecars/monitor/index.html', `<!doctype html><title>v${version}</title>\n`],
   ];
   const localParts = [];
   const centralParts = [];
@@ -765,7 +765,7 @@ function buildIntegrationZip(version) {
   eocd.writeUInt32LE(offset, 16);
   const zipBuf = Buffer.concat([...localParts, cdBuf, eocd]);
   const shaHex = createHash('sha256').update(zipBuf).digest('hex');
-  return { zipBuf, shaText: `${shaHex}  context-monitor.zip\n` };
+  return { zipBuf, shaText: `${shaHex}  agytoolkit.zip\n` };
 }
 
 test('integration: end-to-end release updater via service -> app UI (UPD-01, UPD-03, UPD-04, UPD-06)', async () => {
@@ -777,7 +777,7 @@ test('integration: end-to-end release updater via service -> app UI (UPD-01, UPD
     const convId = 'dddd0000-0000-0000-0000-000000000001';
     mkdirSync(join(appData, 'brain'), { recursive: true });
     mkdirSync(join(pluginRoot, 'sidecars', 'monitor'), { recursive: true });
-    writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'context-monitor', version: '1.3.0' }));
+    writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'agytoolkit', version: '1.3.0' }));
     writeFileSync(join(pluginRoot, 'README.md'), '# v1.3.0\n');
     writeFileSync(join(pluginRoot, 'sidecars', 'monitor', 'package.json'), JSON.stringify({ name: 'context_monitor', version: '1.3.0' }));
     writeFileSync(join(pluginRoot, 'sidecars', 'monitor', 'main.mjs'), '// v1.3.0\n');
@@ -820,18 +820,18 @@ test('integration: end-to-end release updater via service -> app UI (UPD-01, UPD
                 tag_name: 'v1.4.0',
                 draft: false,
                 prerelease: false,
-                html_url: 'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0',
+                html_url: 'https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0',
                 body: '- Verified one-click update',
                 assets: [
                   {
-                    name: 'context-monitor.zip',
+                    name: 'agytoolkit.zip',
                     browser_download_url:
-                      'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip',
+                      'https://github.com/psychopatz/agytoolkit/releases/download/v1.4.0/agytoolkit.zip',
                   },
                   {
-                    name: 'context-monitor.zip.sha256',
+                    name: 'agytoolkit.zip.sha256',
                     browser_download_url:
-                      'https://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip.sha256',
+                      'https://github.com/psychopatz/agytoolkit/releases/download/v1.4.0/agytoolkit.zip.sha256',
                   },
                 ],
               };

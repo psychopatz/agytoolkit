@@ -1,23 +1,23 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="Context Monitor logo" width="76" height="76" />
+  <img src="assets/logo.svg" alt="AgyToolkit logo" width="76" height="76" />
 </p>
 
-<h1 align="center">Context Monitor for Antigravity</h1>
+<h1 align="center">AgyToolkit for Antigravity</h1>
 
 <p align="center">
   A calm, read-only side pane for <strong>Google Antigravity</strong> that tracks <strong>chat space</strong>, <strong>fast-memory warmth</strong>, <strong>why sudden jumps happened</strong>, and <strong>learned auto-compaction warnings</strong> in real time — automatically following whichever conversation you have open.
 </p>
 
 <p align="center">
-  <a href="https://github.com/RazvanBugoi/antigravity-context-monitor/releases/latest"><img src="https://img.shields.io/github/v/release/RazvanBugoi/antigravity-context-monitor?style=flat-square&color=4F8FF7&label=release" alt="Latest release" width="94" height="20" /></a>
-  <a href="https://github.com/RazvanBugoi/antigravity-context-monitor/blob/main/LICENSE"><img src="https://img.shields.io/github/license/RazvanBugoi/antigravity-context-monitor?style=flat-square&color=34C759" alt="MIT License" width="78" height="20" /></a>
+  <a href="https://github.com/psychopatz/agytoolkit/releases/latest"><img src="https://img.shields.io/github/v/release/psychopatz/agytoolkit?style=flat-square&color=4F8FF7&label=release" alt="Latest release" width="94" height="20" /></a>
+  <a href="https://github.com/psychopatz/agytoolkit/blob/main/LICENSE"><img src="https://img.shields.io/github/license/psychopatz/agytoolkit?style=flat-square&color=34C759" alt="MIT License" width="78" height="20" /></a>
   <a href="#quick-install"><img src="https://img.shields.io/badge/Node.js-18%2B-339933?style=flat-square" alt="Node.js 18+" width="84" height="20" /></a>
   <a href="#how-it-works"><img src="https://img.shields.io/badge/dependencies-zero-4F8FF7?style=flat-square" alt="Zero dependencies" width="118" height="20" /></a>
   <a href="#privacy--opt-out"><img src="https://img.shields.io/badge/transcripts-100%25%20local-248D42?style=flat-square" alt="100% local transcripts" width="140" height="20" /></a>
 </p>
 
 <p align="center">
-  <a href="#why-context-monitor">Features</a> ·
+  <a href="#why-agytoolkit">Features</a> ·
   <a href="#one-click-in-app-updates">In-App Updates</a> ·
   <a href="#quick-install">Quick Install</a> ·
   <a href="#privacy--opt-out">Privacy</a> ·
@@ -29,12 +29,12 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="assets/screenshot-dark.png" alt="Context Monitor dark theme showing Gemini 4 Neon approaching auto-compact with early heads-up banner and learned chart guides" width="350" />
+      <img src="assets/screenshot-dark.png" alt="AgyToolkit dark theme showing Gemini 4 Neon approaching auto-compact with early heads-up banner and learned chart guides" width="350" />
       <br />
       <sub><strong>Dark Theme · Early Auto-Compact Heads-Up</strong><br />Gemini 4 Neon (<code>512k</code>) with learned guides, image jump note &amp; Update pill</sub>
     </td>
     <td align="center" width="50%">
-      <img src="assets/screenshot-light.png" alt="Context Monitor light theme showing Gemini 4 Neon right after automatic compaction with chart drop and helper totals" width="350" />
+      <img src="assets/screenshot-light.png" alt="AgyToolkit light theme showing Gemini 4 Neon right after automatic compaction with chart drop and helper totals" width="350" />
       <br />
       <sub><strong>Light Theme · Auto-Compact Recovery &amp; Helpers</strong><br />Clean post-compaction chart drop, plain-English recap &amp; subagent totals</sub>
     </td>
@@ -43,9 +43,9 @@
 
 ---
 
-## Why Context Monitor?
+## Why AgyToolkit?
 
-Long agent sessions can fill up silently until an unexpected compaction or cold cache slows everything down. Context Monitor turns raw local transcripts into a quiet, plain-English dashboard that stays out of your way until you actually need it.
+Long agent sessions can fill up silently until an unexpected compaction or cold cache slows everything down. AgyToolkit turns raw local transcripts into a quiet, plain-English dashboard that stays out of your way until you actually need it.
 
 <table>
   <tr>
@@ -85,14 +85,14 @@ Long agent sessions can fill up silently until an unexpected compaction or cold 
 ## One-Click In-App Updates
 
 <p align="center">
-  <img src="assets/screenshot-updater.png" alt="Context Monitor in-app one-click update popover showing version upgrade and SHA-256 verification" width="380" />
+  <img src="assets/screenshot-updater.png" alt="AgyToolkit in-app one-click update popover showing version upgrade and SHA-256 verification" width="380" />
 </p>
 
 Stay up to date without touching a terminal:
 
-1. Context Monitor quietly checks GitHub Releases every 12 hours using conditional `ETag` requests (and fails silently when offline).
+1. AgyToolkit quietly checks GitHub Releases every 12 hours using conditional `ETag` requests (and fails silently when offline).
 2. When a newer stable release ships, a subtle **Update** pill appears beside **Live** — click it to preview the version bump and release notes.
-3. Click **Update to vX.Y.Z** to download the official `context-monitor.zip`, verify its `SHA-256` checksum and archive safety in pure Node.js, apply the update atomically with rollback protection, and restart automatically.
+3. Click **Update to vX.Y.Z** to download the official `agytoolkit.zip`, verify its `SHA-256` checksum and archive safety in pure Node.js, apply the update atomically with rollback protection, and restart automatically.
 4. On a clean `main` Git checkout, it runs `git pull --ff-only`; on dirty branches or read-only folders, it never writes files and gives you a copyable OS-tailored command instead.
 
 ---
@@ -103,64 +103,64 @@ Stay up to date without touching a terminal:
 
 ### Fast one-line install or update (no Git required)
 
-Downloads the latest `context-monitor.zip` release and extracts it straight into your global Antigravity plugins folder:
+Downloads the latest `agytoolkit.zip` release and extracts it straight into your global Antigravity plugins folder:
 
 - **macOS / Linux:**
   ```bash
-  mkdir -p ~/.gemini/config/plugins && curl -fsSL -L https://github.com/RazvanBugoi/antigravity-context-monitor/releases/latest/download/context-monitor.zip -o /tmp/cm.zip && unzip -o /tmp/cm.zip -d ~/.gemini/config/plugins/ && rm -f /tmp/cm.zip
+  mkdir -p ~/.gemini/config/plugins && curl -fsSL -L https://github.com/psychopatz/agytoolkit/releases/latest/download/agytoolkit.zip -o /tmp/cm.zip && unzip -o /tmp/cm.zip -d ~/.gemini/config/plugins/ && rm -f /tmp/cm.zip
   ```
 - **Windows (PowerShell):**
   ```powershell
-  $p = "$env:USERPROFILE\.gemini\config\plugins"; New-Item -ItemType Directory -Force -Path $p | Out-Null; $z = "$env:TEMP\cm.zip"; Invoke-WebRequest -Uri "https://github.com/RazvanBugoi/antigravity-context-monitor/releases/latest/download/context-monitor.zip" -OutFile $z; Expand-Archive -Force -Path $z -DestinationPath $p; Remove-Item $z
+  $p = "$env:USERPROFILE\.gemini\config\plugins"; New-Item -ItemType Directory -Force -Path $p | Out-Null; $z = "$env:TEMP\cm.zip"; Invoke-WebRequest -Uri "https://github.com/psychopatz/agytoolkit/releases/latest/download/agytoolkit.zip" -OutFile $z; Expand-Archive -Force -Path $z -DestinationPath $p; Remove-Item $z
   ```
 
 <details>
 <summary><strong>More install &amp; manual update options</strong> (ZIP download, Git clone, or project-only install)</summary>
 
 #### Option A: Download the ZIP manually
-1. Download `context-monitor.zip` from the [latest release](https://github.com/RazvanBugoi/antigravity-context-monitor/releases/latest).
-2. Extract it so `plugin.json` lives at `.../plugins/context-monitor/plugin.json`:
+1. Download `agytoolkit.zip` from the [latest release](https://github.com/psychopatz/agytoolkit/releases/latest).
+2. Extract it so `plugin.json` lives at `.../plugins/agytoolkit/plugin.json`:
    - **macOS / Linux:**
      ```bash
      mkdir -p ~/.gemini/config/plugins
-     unzip -o context-monitor.zip -d ~/.gemini/config/plugins/
+     unzip -o agytoolkit.zip -d ~/.gemini/config/plugins/
      ```
    - **Windows (PowerShell):**
      ```powershell
      New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gemini\config\plugins"
-     Expand-Archive -Force -Path .\context-monitor.zip -DestinationPath "$env:USERPROFILE\.gemini\config\plugins\"
+     Expand-Archive -Force -Path .\agytoolkit.zip -DestinationPath "$env:USERPROFILE\.gemini\config\plugins\"
      ```
 
 #### Option B: Clone &amp; update with Git
 - **Install (macOS / Linux):**
   ```bash
   mkdir -p ~/.gemini/config/plugins
-  git clone https://github.com/RazvanBugoi/antigravity-context-monitor.git ~/.gemini/config/plugins/context-monitor
+  git clone https://github.com/psychopatz/agytoolkit.git ~/.gemini/config/plugins/agytoolkit
   ```
 - **Install (Windows PowerShell):**
   ```powershell
   New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.gemini\config\plugins"
-  git clone https://github.com/RazvanBugoi/antigravity-context-monitor.git "$env:USERPROFILE\.gemini\config\plugins\context-monitor"
+  git clone https://github.com/psychopatz/agytoolkit.git "$env:USERPROFILE\.gemini\config\plugins\agytoolkit"
   ```
 - **Update later:**
   ```bash
-  git -C ~/.gemini/config/plugins/context-monitor pull
+  git -C ~/.gemini/config/plugins/agytoolkit pull
   ```
 
 #### Option C: Project-only install (single workspace)
-To enable Context Monitor for one repository only, clone or extract it into:
+To enable AgyToolkit for one repository only, clone or extract it into:
 ```text
-<your-repo>/.agents/plugins/context-monitor/
+<your-repo>/.agents/plugins/agytoolkit/
 ```
 
 </details>
 
 ### Activate &amp; Verify
 
-1. **Reload or restart Antigravity** (or toggle **Context Monitor** in **Customizations / Plugins**) if the **Context** tab doesn't appear in the side pane right away.
+1. **Reload or restart Antigravity** (or toggle **AgyToolkit** in **Customizations / Plugins**) if the **Context** tab doesn't appear in the side pane right away.
 2. Confirm everything is healthy at any time with the Antigravity CLI:
    ```bash
-   agy plugin validate --strict ~/.gemini/config/plugins/context-monitor
+   agy plugin validate --strict ~/.gemini/config/plugins/agytoolkit
    agy plugin list
    ```
    *(Your enabled/disabled setting is saved in `~/.gemini/config/config.json` and preserved across updates.)*
@@ -171,7 +171,7 @@ To enable Context Monitor for one repository only, clone or extract it into:
 
 > **Your conversation transcripts never leave your machine.**
 >
-> Context Monitor is strictly read-only against local `transcript.jsonl` files under `~/.gemini/*/brain/` and queries conversation titles locally via `agentapi`. The only network traffic is checking public GitHub Releases for `RazvanBugoi/antigravity-context-monitor` every 12 hours (plus downloading verified release assets when you explicitly click **Update**).
+> AgyToolkit is strictly read-only against local `transcript.jsonl` files under `~/.gemini/*/brain/` and queries conversation titles locally via `agentapi`. The only network traffic is checking public GitHub Releases for `psychopatz/agytoolkit` every 12 hours (plus downloading verified release assets when you explicitly click **Update**).
 >
 > To disable release checks completely, set:
 > ```bash

@@ -129,36 +129,36 @@ function buildZip(entries) {
 
 function buildValidReleaseZip(version = '1.4.0', extraEntries = []) {
   const entries = [
-    { name: 'context-monitor/', method: 0 },
-    { name: 'context-monitor/sidecars/', method: 0 },
-    { name: 'context-monitor/sidecars/monitor/', method: 0 },
+    { name: 'agytoolkit/', method: 0 },
+    { name: 'agytoolkit/sidecars/', method: 0 },
+    { name: 'agytoolkit/sidecars/monitor/', method: 0 },
     {
-      name: 'context-monitor/plugin.json',
-      content: JSON.stringify({ name: 'context-monitor', version }, null, 2),
+      name: 'agytoolkit/plugin.json',
+      content: JSON.stringify({ name: 'agytoolkit', version }, null, 2),
       method: 8,
     },
     {
-      name: 'context-monitor/README.md',
-      content: `# Context Monitor v${version}\n`,
+      name: 'agytoolkit/README.md',
+      content: `# AgyToolkit v${version}\n`,
       method: 0,
     },
     {
-      name: 'context-monitor/sidecars/monitor/package.json',
+      name: 'agytoolkit/sidecars/monitor/package.json',
       content: JSON.stringify({ name: 'context_monitor', version, type: 'module' }, null, 2),
       method: 8,
     },
     {
-      name: 'context-monitor/sidecars/monitor/main.mjs',
+      name: 'agytoolkit/sidecars/monitor/main.mjs',
       content: `// main v${version}\n`,
       method: 8,
     },
     {
-      name: 'context-monitor/sidecars/monitor/service.mjs',
+      name: 'agytoolkit/sidecars/monitor/service.mjs',
       content: `// service v${version}\n`,
       method: 8,
     },
     {
-      name: 'context-monitor/sidecars/monitor/index.html',
+      name: 'agytoolkit/sidecars/monitor/index.html',
       content: `<!doctype html><title>v${version}</title>\n`,
       method: 8,
     },
@@ -174,9 +174,9 @@ function seedPluginRoot(dir, version = '1.3.0') {
   mkdirSync(join(dir, 'sidecars', 'monitor'), { recursive: true });
   writeFileSync(
     join(dir, 'plugin.json'),
-    JSON.stringify({ name: 'context-monitor', version }, null, 2)
+    JSON.stringify({ name: 'agytoolkit', version }, null, 2)
   );
-  writeFileSync(join(dir, 'README.md'), `# Context Monitor v${version}\n`);
+  writeFileSync(join(dir, 'README.md'), `# AgyToolkit v${version}\n`);
   writeFileSync(
     join(dir, 'sidecars', 'monitor', 'package.json'),
     JSON.stringify({ name: 'context_monitor', version, type: 'module' }, null, 2)
@@ -202,7 +202,7 @@ function makeReleaseJson(version, opts = {}) {
     tag_name: tag,
     draft: Boolean(opts.draft),
     prerelease: Boolean(opts.prerelease),
-    html_url: opts.htmlUrl ?? `https://github.com/psychopatz/antigravity-context-monitor/releases/tag/${tag}`,
+    html_url: opts.htmlUrl ?? `https://github.com/psychopatz/agytoolkit/releases/tag/${tag}`,
     body: opts.body ?? `## What's Changed\n- Added calm updater\n- Improved reliability\n`,
     assets,
   };
@@ -258,16 +258,16 @@ test('semver parsing, comparison, URL validation, and path allowlist enforce str
     true
   );
   assert.equal(
-    isAllowedReleaseAssetUrl('http://github.com/psychopatz/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip'),
+    isAllowedReleaseAssetUrl('http://github.com/psychopatz/agytoolkit/releases/download/v1.4.0/agytoolkit.zip'),
     false
   );
   assert.equal(
-    isAllowedReleaseAssetUrl('https://github.com/evil/antigravity-context-monitor/releases/download/v1.4.0/context-monitor.zip'),
+    isAllowedReleaseAssetUrl('https://github.com/evil/antigravity-agytoolkit/releases/download/v1.4.0/agytoolkit.zip'),
     false
   );
   assert.equal(
-    sanitizeReleaseUrl('https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0'),
-    'https://github.com/psychopatz/antigravity-context-monitor/releases/tag/v1.4.0'
+    sanitizeReleaseUrl('https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0'),
+    'https://github.com/psychopatz/agytoolkit/releases/tag/v1.4.0'
   );
   assert.equal(sanitizeReleaseUrl('https://evil.example/releases/tag/v1.4.0'), RELEASES_PAGE_URL);
 
@@ -304,13 +304,13 @@ test('SHA-256 verification and pure-Node ZIP extractor handle valid archives and
 
   // Reject CRC-32 mismatch
   const badCrcZip = buildZip([
-    { name: 'context-monitor/plugin.json', content: '{"name":"context-monitor","version":"1.4.0"}', crcOverride: 0xdeadbeef },
+    { name: 'agytoolkit/plugin.json', content: '{"name":"agytoolkit","version":"1.4.0"}', crcOverride: 0xdeadbeef },
   ]);
   assert.throws(() => extractZipEntries(badCrcZip), /CRC-32/);
 
   // Reject zip-slip traversal
   const zipSlip = buildZip([
-    { name: 'context-monitor/../../outside.txt', content: 'pwned', method: 0 },
+    { name: 'agytoolkit/../../outside.txt', content: 'pwned', method: 0 },
   ]);
   assert.throws(() => extractZipEntries(zipSlip), /path traversal/i);
 
@@ -320,13 +320,13 @@ test('SHA-256 verification and pure-Node ZIP extractor handle valid archives and
 
   // Reject Unix symlink entry
   const symlinkZip = buildZip([
-    { name: 'context-monitor/README.md', content: '/etc/passwd', method: 0, unixMode: 0o120777 },
+    { name: 'agytoolkit/README.md', content: '/etc/passwd', method: 0, unixMode: 0o120777 },
   ]);
   assert.throws(() => extractZipEntries(symlinkZip), /symbolic link/i);
 
   // Reject disallowed path outside allowlist
   const disallowedZip = buildZip([
-    { name: 'context-monitor/.git/hooks/pre-commit', content: '#!/bin/sh', method: 0 },
+    { name: 'agytoolkit/.git/hooks/pre-commit', content: '#!/bin/sh', method: 0 },
   ]);
   assert.throws(() => extractZipEntries(disallowedZip), /disallowed plugin path/i);
 
@@ -338,7 +338,7 @@ test('SHA-256 verification and pure-Node ZIP extractor handle valid archives and
 
   // Reject encrypted entry and unsupported compression method
   const encZip = buildZip([
-    { name: 'context-monitor/README.md', content: 'secret', method: 0, flags: 1 },
+    { name: 'agytoolkit/README.md', content: 'secret', method: 0, flags: 1 },
   ]);
   assert.throws(() => extractZipEntries(encZip), /Encrypted/i);
 
@@ -349,7 +349,7 @@ test('SHA-256 verification and pure-Node ZIP extractor handle valid archives and
       ? { relPath: e.relPath, data: Buffer.from(JSON.stringify({ name: 'other-plugin', version: '1.4.0' })) }
       : e
   );
-  assert.throws(() => validateExtractedRelease(badNameEntries, '1.4.0'), /does not belong to context-monitor/i);
+  assert.throws(() => validateExtractedRelease(badNameEntries, '1.4.0'), /does not belong to agytoolkit/i);
   assert.throws(() => validateExtractedRelease(entries, '1.5.0'), /does not match expected/i);
 });
 
@@ -361,7 +361,7 @@ test('applyEntriesWithRollback restores all original files and removes temp/new 
     const origReadme = readFileSync(join(dir, 'README.md'), 'utf8');
 
     const { zipBuf } = buildValidReleaseZip('1.4.0', [
-      { name: 'context-monitor/assets/new-file.txt', content: 'brand new', method: 0 },
+      { name: 'agytoolkit/assets/new-file.txt', content: 'brand new', method: 0 },
     ]);
     const entries = extractZipEntries(zipBuf);
 
@@ -407,7 +407,7 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
     // Nested under a parent .git dir must STILL be detected as zip!
     const parentRepo = join(dir, 'workspace-repo');
     mkdirSync(join(parentRepo, '.git'), { recursive: true });
-    const nestedZip = join(parentRepo, '.agents', 'plugins', 'context-monitor');
+    const nestedZip = join(parentRepo, '.agents', 'plugins', 'agytoolkit');
     seedPluginRoot(nestedZip, '1.3.0');
     assert.deepEqual(await detectInstallMode(nestedZip), { mode: 'zip' });
 
@@ -452,7 +452,7 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
     // OS-tailored fallback commands
     const macZipCmd = buildFallbackCommand({
       installMode: 'zip',
-      pluginRoot: '/Users/alex/.gemini/config/plugins/context-monitor',
+      pluginRoot: '/Users/alex/.gemini/config/plugins/agytoolkit',
       platform: 'darwin',
       homeDir: '/Users/alex',
     });
@@ -462,7 +462,7 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
 
     const winZipCmd = buildFallbackCommand({
       installMode: 'readonly',
-      pluginRoot: 'C:\\Users\\alex\\.gemini\\config\\plugins\\context-monitor',
+      pluginRoot: 'C:\\Users\\alex\\.gemini\\config\\plugins\\agytoolkit',
       platform: 'win32',
       homeDir: 'C:\\Users\\alex',
     });
@@ -471,11 +471,11 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
 
     const macGitCmd = buildFallbackCommand({
       installMode: 'git_dirty',
-      pluginRoot: '/Users/alex/.gemini/config/plugins/context-monitor',
+      pluginRoot: '/Users/alex/.gemini/config/plugins/agytoolkit',
       platform: 'darwin',
       homeDir: '/Users/alex',
     });
-    assert.equal(macGitCmd, 'git -C "$HOME/.gemini/config/plugins/context-monitor" pull --ff-only');
+    assert.equal(macGitCmd, 'git -C "$HOME/.gemini/config/plugins/agytoolkit" pull --ff-only');
 
     // POSIX exact $HOME and sibling-prefix boundary
     assert.equal(
@@ -489,18 +489,18 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
     );
     const macHomeParentZip = buildFallbackCommand({
       installMode: 'zip',
-      pluginRoot: '/Users/alex/context-monitor',
+      pluginRoot: '/Users/alex/agytoolkit',
       platform: 'darwin',
       homeDir: '/Users/alex',
     });
     assert.ok(macHomeParentZip.includes('-d "$HOME"'), `expected "$HOME" in ${macHomeParentZip}`);
     const macSiblingCmd = buildFallbackCommand({
       installMode: 'git_dirty',
-      pluginRoot: '/Users/alex2/plugins/context-monitor',
+      pluginRoot: '/Users/alex2/plugins/agytoolkit',
       platform: 'darwin',
       homeDir: '/Users/alex',
     });
-    assert.equal(macSiblingCmd, 'git -C "/Users/alex2/plugins/context-monitor" pull --ff-only');
+    assert.equal(macSiblingCmd, 'git -C "/Users/alex2/plugins/agytoolkit" pull --ff-only');
 
     // Windows path.win32 parent resolution & homeDir separator boundary
     assert.ok(
@@ -509,11 +509,11 @@ test('detectInstallMode and buildFallbackCommand classify zip, git_clean, git_di
     );
     const winSiblingCmd = buildFallbackCommand({
       installMode: 'git_dirty',
-      pluginRoot: 'C:\\Users\\alex2\\plugins\\context-monitor',
+      pluginRoot: 'C:\\Users\\alex2\\plugins\\agytoolkit',
       platform: 'win32',
       homeDir: 'C:\\Users\\alex',
     });
-    assert.equal(winSiblingCmd, 'git -C "C:\\Users\\alex2\\plugins\\context-monitor" pull --ff-only');
+    assert.equal(winSiblingCmd, 'git -C "C:\\Users\\alex2\\plugins\\agytoolkit" pull --ff-only');
     assert.equal(
       buildFallbackCommand({
         installMode: 'git_dirty',
@@ -678,7 +678,7 @@ test('createUpdater covers UPD-01..UPD-06: check, silent failures, happy ZIP app
       await updater.whenApplySettled();
       assert.equal(updater.getSnapshot().state, 'restarting');
       assert.equal(JSON.parse(readFileSync(join(pluginRoot, 'plugin.json'), 'utf8')).version, '1.4.0');
-      assert.equal(readFileSync(join(pluginRoot, 'README.md'), 'utf8'), '# Context Monitor v1.4.0\n');
+      assert.equal(readFileSync(join(pluginRoot, 'README.md'), 'utf8'), '# AgyToolkit v1.4.0\n');
       assert.deepEqual(exitCodes, []);
 
       await clock.advanceTime(250);
@@ -706,7 +706,7 @@ test('createUpdater covers UPD-01..UPD-06: check, silent failures, happy ZIP app
         if (args[0] === 'rev-parse') return { stdout: 'main\n' };
         if (args[0] === 'status') return { stdout: '' };
         if (args[0] === 'pull') {
-          writeFileSync(join(gitRoot, 'plugin.json'), JSON.stringify({ name: 'context-monitor', version: '1.4.0' }));
+          writeFileSync(join(gitRoot, 'plugin.json'), JSON.stringify({ name: 'agytoolkit', version: '1.4.0' }));
           return { stdout: 'Fast-forward\n' };
         }
         return { stdout: '' };
@@ -783,7 +783,7 @@ test('createUpdater covers UPD-01..UPD-06: check, silent failures, happy ZIP app
     // Corrupt state file degrades cleanly to in-memory dismissal
     const badStateDir = join(dir, 'corrupt-state');
     mkdirSync(badStateDir, { recursive: true });
-    writeFileSync(join(badStateDir, 'context-monitor-updater.json'), '{not-valid-json');
+    writeFileSync(join(badStateDir, 'agytoolkit-updater.json'), '{not-valid-json');
     const resilientUpdater = createUpdater({
       currentVersion: '1.3.0',
       pluginRoot,
@@ -827,7 +827,7 @@ test('packaging & route sync: STATIC_ROUTES, index.html, main.mjs, and release.y
   const appIdx = indexHtml.indexOf('/app.js?v={{VERSION}}');
   assert.ok(utilsIdx !== -1 && updaterIdx > utilsIdx && appIdx > updaterIdx);
 
-  // Every runtime file directly under sidecars/monitor/ is copied into context-monitor.zip in release.yml
+  // Every runtime file directly under sidecars/monitor/ is copied into agytoolkit.zip in release.yml
   const runtimeFiles = readdirSync(MONITOR_DIR).filter((name) =>
     /\.(mjs|js|html|css|json)$/.test(name)
   );

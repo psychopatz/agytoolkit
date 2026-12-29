@@ -1,5 +1,5 @@
 /**
- * Zero-dependency release checker and verified one-click updater for Context Monitor.
+ * Zero-dependency release checker and verified one-click updater for AgyToolkit.
  *
  * Uses Node.js 18+ built-ins only (`fetch`, `node:crypto`, `node:zlib`, `node:fs`,
  * `node:os`, `node:path`, `node:child_process`). Never spawns a shell interpreter,
@@ -23,12 +23,12 @@ import { basename, dirname, join, posix as posixPath, resolve, sep, win32 as win
 import { inflateRawSync } from 'node:zlib';
 
 export const REPO_OWNER = 'psychopatz';
-export const REPO_NAME = 'antigravity-context-monitor';
+export const REPO_NAME = 'agytoolkit';
 export const RELEASES_API_URL = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
 export const RELEASE_DOWNLOAD_PREFIX = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/`;
-export const ZIP_ASSET_NAME = 'context-monitor.zip';
-export const SHA256_ASSET_NAME = 'context-monitor.zip.sha256';
+export const ZIP_ASSET_NAME = 'agytoolkit.zip';
+export const SHA256_ASSET_NAME = 'agytoolkit.zip.sha256';
 
 export const DEFAULT_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
 export const DEFAULT_INITIAL_DELAY_MS = 2_000;
@@ -41,15 +41,15 @@ export const MAX_EXTRACTED_BYTES = 25 * 1024 * 1024;
 export const MAX_ENTRY_BYTES = 5 * 1024 * 1024;
 export const MAX_ZIP_ENTRIES = 128;
 
-const ALLOWED_ROOT_FILES = new Set(['plugin.json', 'README.md', 'LICENSE']);
-const ALLOWED_DIR_PREFIXES = ['assets/', 'sidecars/monitor/'];
+const ALLOWED_ROOT_FILES = new Set(['plugin.json', 'hooks.json', 'README.md', 'LICENSE']);
+const ALLOWED_DIR_PREFIXES = ['assets/', 'hooks/', 'sidecars/monitor/'];
 const REQUIRED_RELEASE_FILES = [
   'plugin.json',
   'sidecars/monitor/main.mjs',
   'sidecars/monitor/service.mjs',
   'sidecars/monitor/index.html',
 ];
-const STATE_FILENAME = 'context-monitor-updater.json';
+const STATE_FILENAME = 'agytoolkit-updater.json';
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 
 // Precomputed IEEE 802.3 CRC-32 lookup table.
@@ -179,7 +179,7 @@ export function sanitizeReleaseUrl(urlStr) {
 }
 
 /**
- * Check whether an extracted relative path (after stripping `context-monitor/`) is allowlisted.
+ * Check whether an extracted relative path (after stripping `agytoolkit/`) is allowlisted.
  * Rejects path traversal, absolute paths, backslashes, NUL bytes, and non-plugin files.
  * @param {string} relPath
  * @returns {boolean}
@@ -250,7 +250,7 @@ export function verifySha256(buffer, expectedHex) {
 }
 
 /**
- * Pure-Node ZIP extractor supporting STORE (0) and DEFLATE (8) entries under `context-monitor/`.
+ * Pure-Node ZIP extractor supporting STORE (0) and DEFLATE (8) entries under `agytoolkit/`.
  * Enforces entry-count, compressed/uncompressed size, CRC-32, symlink, zip-slip, and allowlist rules.
  *
  * @param {Uint8Array} rawZip
@@ -386,8 +386,8 @@ export function extractZipEntries(rawZip, limits = {}) {
       }
     }
 
-    if (rawSegments[0] !== 'context-monitor') {
-      throw new Error(`Release archive entry is outside context-monitor/: ${rawName}`);
+    if (rawSegments[0] !== 'agytoolkit') {
+      throw new Error(`Release archive entry is outside agytoolkit/: ${rawName}`);
     }
 
     if (isDir) {
@@ -482,8 +482,8 @@ export function validateExtractedRelease(entries, expectedVersion) {
     throw new Error('Release archive plugin.json is not valid JSON.');
   }
 
-  if (manifest?.name !== 'context-monitor') {
-    throw new Error('Release archive plugin.json does not belong to context-monitor.');
+  if (manifest?.name !== 'agytoolkit') {
+    throw new Error('Release archive plugin.json does not belong to agytoolkit.');
   }
   const manifestVer = parseSemver(String(manifest?.version || ''));
   const targetVer = parseSemver(String(expectedVersion || ''));
@@ -638,7 +638,7 @@ function checkDirectoryWritable(pluginRoot, fsOps = {}) {
 }
 
 /**
- * Detect how Context Monitor is installed in `pluginRoot`.
+ * Detect how AgyToolkit is installed in `pluginRoot`.
  * Never mistakes a parent workspace repo for a Git install (only checks `pluginRoot/.git`).
  *
  * @param {string} pluginRoot
@@ -961,7 +961,7 @@ export function createUpdater(options = {}) {
       try {
         const headers = {
           Accept: 'application/vnd.github+json',
-          'User-Agent': `antigravity-context-monitor/${currentVersion}`,
+          'User-Agent': `antigravity-agytoolkit/${currentVersion}`,
           'X-GitHub-Api-Version': '2022-11-28',
         };
         if (releaseEtag) headers['If-None-Match'] = releaseEtag;
@@ -1075,7 +1075,7 @@ export function createUpdater(options = {}) {
         throw new Error('Release download URL failed origin verification.');
       }
 
-      const headers = { 'User-Agent': `antigravity-context-monitor/${currentVersion}` };
+      const headers = { 'User-Agent': `antigravity-agytoolkit/${currentVersion}` };
       const [zipRes, shaRes] = await Promise.all([
         fetchWithTimeout(fetchImpl, targetZipUrl, { method: 'GET', headers }, downloadTimeoutMs, setT, clearT),
         fetchWithTimeout(fetchImpl, targetShaUrl, { method: 'GET', headers }, fetchTimeoutMs, setT, clearT),
@@ -1096,7 +1096,7 @@ export function createUpdater(options = {}) {
       state = 'verifying';
       const expectedHash = parseSha256Sum(shaBuf.toString('utf8'), ZIP_ASSET_NAME);
       if (!expectedHash) {
-        throw new Error('Release checksum file is invalid or missing context-monitor.zip.');
+        throw new Error('Release checksum file is invalid or missing agytoolkit.zip.');
       }
       if (!verifySha256(zipBuf, expectedHash)) {
         throw new Error('Downloaded archive failed SHA-256 checksum verification.');
@@ -1147,8 +1147,8 @@ export function createUpdater(options = {}) {
       } catch {
         throw new Error('Updated plugin.json could not be parsed after git pull.');
       }
-      if (manifest?.name !== 'context-monitor') {
-        throw new Error('Updated plugin.json does not match context-monitor.');
+      if (manifest?.name !== 'agytoolkit') {
+        throw new Error('Updated plugin.json does not match agytoolkit.');
       }
       if (!isNewerStableVersion(String(manifest?.version || ''), currentVersion)) {
         throw new Error(

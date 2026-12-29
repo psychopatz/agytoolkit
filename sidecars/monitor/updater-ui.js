@@ -1,7 +1,7 @@
 (() => {
   const RESTART_TIMEOUT_MS = 8000;
   const COPY_RESET_MS = 1500;
-  const RELEASES_PREFIX = 'https://github.com/psychopatz/antigravity-context-monitor/releases';
+  const RELEASES_PREFIX = 'https://github.com/psychopatz/agytoolkit/releases';
 
   const sharedUi = globalThis.__ContextMonitorUiUtils || {};
   const esc =
@@ -179,7 +179,7 @@
 
         if (restartTimedOut) {
           heading = 'Update installed';
-          body = `Reload Antigravity (or toggle Context Monitor in Plugins) to switch to v${nextVer}.`;
+          body = `Reload Antigravity (or toggle AgyToolkit in Plugins) to switch to v${nextVer}.`;
           actionHtml = `<button class="update-btn update-btn-primary" type="button" data-upd-action="reload">Reload pane</button>`;
         } else if (state === 'downloading') {
           heading = `Downloading v${nextVer}…`;
@@ -189,9 +189,9 @@
           body = 'Checking SHA-256 signature and archive contents before writing files.';
         } else if (state === 'installing') {
           heading = `Installing v${nextVer}…`;
-          body = 'Updating Context Monitor files safely in place.';
+          body = 'Updating AgyToolkit files safely in place.';
         } else if (state === 'restarting') {
-          heading = 'Restarting Context Monitor…';
+          heading = 'Restarting AgyToolkit…';
           body = `Waiting for Antigravity to restart the sidecar on v${nextVer}.`;
         }
 
@@ -223,7 +223,7 @@
         const reasonCopy =
           u.installMode === 'git_dirty'
             ? 'This plugin folder is a Git checkout with local changes or a non-main branch, so one-click update is paused to keep your work safe.'
-            : 'This plugin folder is read-only, so Context Monitor cannot write updates automatically.';
+            : 'This plugin folder is read-only, so AgyToolkit cannot write updates automatically.';
         const cmdBlock = u.fallbackCommand
           ? `<div class="update-cmd-wrap"><code class="update-cmd mono">${esc(u.fallbackCommand)}</code><button class="update-btn update-btn-ghost update-copy-btn" type="button" data-upd-action="copy-cmd">${copiedCmd ? 'Copied' : 'Copy command'}</button></div>`
           : '';
@@ -238,8 +238,8 @@
 
       const modeCopy =
         u.installMode === 'git_clean'
-          ? 'Pulls the latest release on main (fast-forward only) and restarts Context Monitor.'
-          : 'Downloads and SHA-256 verifies the official GitHub release before restarting Context Monitor.';
+          ? 'Pulls the latest release on main (fast-forward only) and restarts AgyToolkit.'
+          : 'Downloads and SHA-256 verifies the official GitHub release before restarting AgyToolkit.';
 
       return [
         `<div class="update-pop-head"><strong id="update-popover-title">Update available</strong>${versionChip}</div>`,
@@ -430,7 +430,7 @@
           {
             ...currentUpdate,
             state: 'error',
-            error: err?.message || 'Could not reach Context Monitor to start the update.',
+            error: err?.message || 'Could not reach AgyToolkit to start the update.',
           },
           ''
         );

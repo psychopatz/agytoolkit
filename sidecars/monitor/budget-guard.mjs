@@ -3,11 +3,11 @@
  * (zero dependencies).
  *
  * Shared by:
- *   1. The Context Monitor sidecar (`service.mjs`) for settings persistence, UI
+ *   1. The AgyToolkit sidecar (`service.mjs`) for settings persistence, UI
  *      status/banner, and manual test alerts.
  *   2. The Antigravity plugin lifecycle hook (`hooks/context-cap-guard.mjs`) so
  *      native desktop toasts/sounds and stale cold-cache confirmation popups
- *      fire even when the Context Monitor side pane is closed or off-screen.
+ *      fire even when the AgyToolkit side pane is closed or off-screen.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -62,7 +62,7 @@ export const MAX_STALL_THRESHOLD_SEC = 900;
 export const MIN_SWARM_BUDGET_USD = 2;
 export const MAX_SWARM_BUDGET_USD = 200;
 export const CHART_CACHE_STYLES = Object.freeze(['frost_rail', 'minimal_rail', 'prefix_cut']);
-export const CACHE_KEEP_ALIVE_PREFIX = '[Context Monitor Cache Keep-Alive]';
+export const CACHE_KEEP_ALIVE_PREFIX = '[AgyToolkit Cache Keep-Alive]';
 export const SHORT_KEEP_ALIVE_PREFIX = '[ka]';
 export const DEFAULT_KEEP_ALIVE_PROMPT =
   '[ka] Reply "." only. Do not call tools or continue tasks.';
@@ -124,7 +124,7 @@ export const DEFAULT_BUDGET_CONFIG = Object.freeze({
 
 const TAIL_READ_BYTES = 128 * 1024;
 const OVER_TARGET_STEP_TOKENS = 100_000;
-const SMART_HANDOFF_PREFIXES = ['[AGY Cockpit Smart Handoff]', '[Context Monitor Smart Handoff]'];
+const SMART_HANDOFF_PREFIXES = ['[AGY Cockpit Smart Handoff]', '[AgyToolkit Smart Handoff]'];
 const STALE_DIALOG_TIMEOUT_SEC = 20;
 
 function clampNumber(value, min, max, fallback) {
@@ -146,7 +146,12 @@ export function resolveBudgetConfigPath(options = {}) {
     return String(process.env.CONTEXT_MONITOR_BUDGET_PATH);
   }
   const home = options.homeDir || homedir();
-  return join(home, '.gemini', 'config', 'context-monitor-budget.json');
+  const nextPath = join(home, '.gemini', 'config', 'agytoolkit-budget.json');
+  const legacyPath = join(home, '.gemini', 'config', 'agytoolkit-budget.json');
+  if (!existsSync(nextPath) && existsSync(legacyPath)) {
+    return legacyPath;
+  }
+  return nextPath;
 }
 
 export function normalizeBudgetConfig(raw = {}, options = {}) {
@@ -990,7 +995,7 @@ function resolveLinuxSoundCommand(soundFile, existsFn) {
  */
 export function sendNativeAlert({
   level = 'warn',
-  title = 'Context Monitor',
+  title = 'AgyToolkit',
   body = '',
   config = DEFAULT_BUDGET_CONFIG,
   platform = process.platform,
@@ -1009,7 +1014,7 @@ export function sendNativeAlert({
       const notifyBin = existsFn('/usr/bin/notify-send') ? '/usr/bin/notify-send' : 'notify-send';
       dispatched.toast = spawnDetached(spawnFn, notifyBin, [
         '-a',
-        'Context Monitor',
+        'AgyToolkit',
         '-u',
         urgency,
         '-t',
@@ -1093,7 +1098,7 @@ function resolveHookStatePath(payload, options = {}) {
   if (typeof artDir === 'string' && artDir.trim()) {
     return join(artDir, 'scratch', '.context_monitor_budget_state.json');
   }
-  return join(tmpdir(), 'context-monitor-budget-hook-state.json');
+  return join(tmpdir(), 'agytoolkit-budget-hook-state.json');
 }
 
 function readHookState(statePath) {
@@ -1795,7 +1800,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
         return {
           result: {
             decision: 'continue',
-            reason: `[Context Monitor Heartbeat ${convState.heartbeatChains}/${cfg.commandHeartbeatMaxChains}] Background task "${activeTaskId}" is still running (${fmtCompactTokens(tokens)} ctx). Call schedule(DurationSeconds=${targetSec}, TimerCondition="${activeTaskId}") once to keep the prompt cache warm, then reply with a single short line and no other tool calls.`,
+            reason: `[AgyToolkit Heartbeat ${convState.heartbeatChains}/${cfg.commandHeartbeatMaxChains}] Background task "${activeTaskId}" is still running (${fmtCompactTokens(tokens)} ctx). Call schedule(DurationSeconds=${targetSec}, TimerCondition="${activeTaskId}") once to keep the prompt cache warm, then reply with a single short line and no other tool calls.`,
           },
           alert: null,
           cacheMissAlert,
@@ -1903,7 +1908,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
         const copied = clipFn(built?.prompt || '');
         const userMessage = copied?.ok
           ? `Stale cold-cache turn cancelled (${curFmt} tokens, idle ${idleFmt}). 0-token handoff + your prompt copied to clipboard — open a fresh chat, paste (Ctrl+V), review, and send.`
-          : `Stale cold-cache turn cancelled (${curFmt} tokens, idle ${idleFmt}). Could not copy to clipboard (${copied?.error || 'unavailable'}); open Context Monitor → Handoff to copy manually.`;
+          : `Stale cold-cache turn cancelled (${curFmt} tokens, idle ${idleFmt}). Could not copy to clipboard (${copied?.error || 'unavailable'}); open AgyToolkit → Handoff to copy manually.`;
 
         return {
           result: {
@@ -1925,7 +1930,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
             injectSteps: [
               {
                 errorMessage: {
-                  userMessage: `Stale cold-cache turn cancelled (${curFmt} tokens, idle ${idleFmt}) to protect quota. Use Context Monitor → Handoff or open a fresh chat.`,
+                  userMessage: `Stale cold-cache turn cancelled (${curFmt} tokens, idle ${idleFmt}) to protect quota. Use AgyToolkit → Handoff or open a fresh chat.`,
                 },
               },
             ],
@@ -2000,7 +2005,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
     triggerAlert(
       'warn',
       `Context nearing ${capFmt} target (${curFmt} / ${capFmt})`,
-      `~${remFmt} left before target. Wrap up this step, then use Context Monitor → Handoff or start a fresh chat.`
+      `~${remFmt} left before target. Wrap up this step, then use AgyToolkit → Handoff or start a fresh chat.`
     );
     convState.warnNotifiedAt = nowMs;
     stateDirty = true;
@@ -2014,7 +2019,7 @@ export function evaluateHookEvent(payload = {}, options = {}) {
       triggerAlert(
         'cap',
         title,
-        'Use Context Monitor → Handoff or start a fresh chat to save weekly quota.'
+        'Use AgyToolkit → Handoff or start a fresh chat to save weekly quota.'
       );
       convState.capBucketNotified = overBucket;
       convState.warnNotifiedAt = convState.warnNotifiedAt || nowMs;

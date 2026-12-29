@@ -1,9 +1,9 @@
 /**
- * Incremental local usage scanner & privacy-minimal history archive for Context Monitor.
+ * Incremental local usage scanner & privacy-minimal history archive for AgyToolkit.
  *
  * Strictly read-only against Antigravity data (`conversation_summaries.db`,
  * `conversations/<uuid>.db`, and `brain/<uuid>/.system_generated/logs/transcript.jsonl`).
- * Writes ONLY inside Context Monitor's own sidecar data directory:
+ * Writes ONLY inside AgyToolkit's own sidecar data directory:
  *   - `stats-scan-cache.json` (mtime/size/wal index cache)
  *   - `stats-history-archive.json` (permanent numeric telemetry for deleted chats/projects)
  *   - `stats-preferences.json` (currency preference)
@@ -65,7 +65,7 @@ export function resolveStatsPaths(options = {}) {
     options.dataDir ||
     env.CONTEXT_MONITOR_STATS_DATA_DIR ||
     env.ANTIGRAVITY_EXECUTABLE_DATA_DIR ||
-    join(antigravityDir, 'sidecar_data', 'context-monitor');
+    join(antigravityDir, 'sidecar_data', 'agytoolkit');
 
   return {
     antigravityDir,

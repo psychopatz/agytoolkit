@@ -1,5 +1,5 @@
 {
-  "context-monitor-budget-guard": {
+  "agytoolkit-budget-guard": {
     "enabled": true,
     "PreToolUse": [
       {
