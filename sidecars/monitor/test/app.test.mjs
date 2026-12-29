@@ -405,6 +405,7 @@ test('Story 1.1 unreadable-log vs waiting/empty rendering and parallel-batch too
     assert.equal(payloadChips[1].dataset.ttIdx, '1');
 
     const tip = dom.document.getElementById('cm-tooltip');
+    dom.document.getElementById('replies-toggle').dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     dispatchPointer(payloadChips[1], 'pointerover', { clientX: 190, clientY: 500 });
     assert.equal(tip.classList.contains('hidden'), false);
     assert.ok(tip.innerHTML.includes('Candidate actions: read_file, grep_search'));
@@ -716,6 +717,7 @@ test('keyboard focus stays on chart bars, step badges, #steps-toggle, and static
     assert.equal(Number.parseInt(tip.style.left, 10), initialLeft - 30);
 
     // Focus step badge (.hit-badge on step 35) and prepend step 42
+    dom.document.getElementById('replies-toggle').dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     const hit35 = dom.document.querySelector('.hit-badge[data-turn="35"]');
     hit35.focus();
     assert.equal(dom.document.activeElement, hit35);
@@ -836,6 +838,7 @@ test('dismissal paths and evicted hovered/focused items close tooltip cleanly wi
     assert.equal(tip.classList.contains('hidden'), true);
 
     // 3. Unrelated pointerout and pointermove do NOT close focus-triggered tooltip
+    dom.document.getElementById('replies-toggle').dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     const hit20 = dom.document.querySelector('.hit-badge[data-turn="20"]');
     hit20.focus();
     assert.equal(tip.classList.contains('hidden'), false);
@@ -1124,14 +1127,20 @@ test('Recent replies #replies-toggle collapses/expands, keeps focus steady, and 
     const repliesToggle = doc.getElementById('replies-toggle');
     const stepsBody = doc.getElementById('steps-body');
 
-    // Open by default
+    // Collapsed by default to keep chart-centric view compact
     assert.equal(repliesMeta.textContent, '(25)');
+    assert.equal(repliesToggle.textContent, 'Show');
+    assert.equal(repliesToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(stepsBody.classList.contains('hidden'), true);
+
+    // Focus #replies-toggle and expand then collapse -> focus stays on #replies-toggle
+    repliesToggle.focus();
+    repliesToggle.dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     assert.equal(repliesToggle.textContent, 'Hide');
     assert.equal(repliesToggle.getAttribute('aria-expanded'), 'true');
     assert.equal(stepsBody.classList.contains('hidden'), false);
+    assert.equal(doc.activeElement, repliesToggle);
 
-    // Focus #replies-toggle and collapse -> focus stays on #replies-toggle
-    repliesToggle.focus();
     repliesToggle.dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     assert.equal(repliesToggle.textContent, 'Show');
     assert.equal(repliesToggle.getAttribute('aria-expanded'), 'false');

@@ -42,6 +42,8 @@ function makeStep(turnNum, overrides = {}) {
     toolReturnsCount: overrides.toolReturnsCount ?? 0,
     incomingBytes: overrides.incomingBytes ?? 0,
     heavyReturns: overrides.heavyReturns ?? [],
+    ...(overrides.categoryDeltas ? { categoryDeltas: overrides.categoryDeltas } : {}),
+    ...(overrides.categoryBreakdown ? { categoryBreakdown: overrides.categoryBreakdown } : {}),
   };
 }
 
@@ -499,7 +501,8 @@ test('plain-English tooltips render all EXPERIENCE.md triggers and copy cleanly'
     assert.ok(tip.innerHTML.includes('excluded from helper totals'));
     assert.ok(tip.innerHTML.includes('Stopped at 8 helper cap'));
 
-    // Reply row plain-English chips & tooltips
+    // Reply row plain-English chips & tooltips (expand collapsed-by-default Recent replies)
+    doc.getElementById('replies-toggle').dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
     const row2 = doc.querySelector('.step-row[data-turn="2"]');
     assert.ok(row2.innerHTML.includes('Shrank after compact'));
     assert.ok(row2.innerHTML.includes('Manual /compact'));
@@ -734,6 +737,395 @@ test('summary card handles >100% single-step window overshoot cleanly with clamp
     assert.equal(ttHtml.includes('NaN'), false);
     assert.equal(ttHtml.includes('Over window by'), false);
     assert.equal(ttHtml.includes('Recent pace'), false);
+  } finally {
+    app.destroy();
+  }
+});
+
+test('segmented Chat space bar supports hover-only tooltips, hover dimming, click-to-filter, and inline worker switcher', async () => {
+  const { app, dom } = setupSummary();
+  try {
+    const doc = dom.document;
+    const tip = doc.getElementById('cm-tooltip');
+    const ctxBar = doc.getElementById('ctx-bar');
+    const trackEl = doc.getElementById('ctx-bar-track');
+    const workerStrip = doc.getElementById('worker-strip');
+    const filterChip = doc.getElementById('steps-filter-chip');
+
+    const helperId = 'bbbbbbbb-1111-2222-3333-444444444444';
+    const baseSnap = makeSnapshot({
+      model: 'gemini-4-neon-xhigh',
+      modelLabel: 'Gemini 4 Neon X-High',
+      modelFamily: 'gemini',
+      contextWindow: 512_000,
+      currentContext: 322_000,
+      remainingTokens: 190_000,
+      fillPct: 62.9,
+      contextBreakdown: {
+        totalTokens: 322_000,
+        contextWindow: 512_000,
+        basis: 'delta_attributed',
+        segments: [
+          {
+            key: 'tool_results',
+            label: 'Tool Results',
+            tokens: 196_000,
+            pctOfContext: 60.9,
+            pctOfWindow: 38.3,
+            count: 42,
+            topContributors: [
+              { label: 'read_file', tokens: 112_000 },
+              { label: 'run_command', tokens: 58_000 },
+            ],
+          },
+          { key: 'assistant', label: 'Assistant', tokens: 72_000, pctOfContext: 22.4, pctOfWindow: 14.1, count: 25 },
+          { key: 'system_tools', label: 'System & Tools', tokens: 24_000, pctOfContext: 7.5, pctOfWindow: 4.7, count: 0 },
+          { key: 'subagent', label: 'Subagent', tokens: 18_500, pctOfContext: 5.7, pctOfWindow: 3.6, count: 6 },
+          { key: 'checkpoint', label: 'Checkpoint', tokens: 11_500, pctOfContext: 3.6, pctOfWindow: 2.2, count: 1 },
+        ],
+      },
+      steps: [
+        makeStep(1, {
+          totalContext: 24_000,
+          delta: 24_000,
+          categoryDeltas: { system_tools: 24_000 },
+          categoryBreakdown: { system_tools: 24_000 },
+        }),
+        makeStep(2, {
+          totalContext: 180_000,
+          delta: 156_000,
+          categoryDeltas: { tool_results: 140_000, assistant: 16_000 },
+          categoryBreakdown: { tool_results: 140_000, system_tools: 24_000, assistant: 16_000 },
+        }),
+        makeStep(3, {
+          totalContext: 322_000,
+          delta: 400,
+          categoryDeltas: { assistant: 56_000, subagent: 18_500 },
+          categoryBreakdown: { tool_results: 196_000, assistant: 72_000, system_tools: 24_000, subagent: 18_500, checkpoint: 11_500 },
+        }),
+      ],
+      subagents: {
+        count: 5,
+        activeCount: 1,
+        truncated: false,
+        totalInput: 295_000,
+        output: 14_200,
+        steps: 24,
+        cacheHitPct: 81.2,
+        costUsd: 1.85,
+        models: [
+          {
+            model: 'gemini-helium-medium',
+            modelLabel: 'Gemini Helium Medium',
+            shortLabel: 'Helium Med',
+            count: 3,
+            activeCount: 1,
+            totalInput: 210_000,
+            output: 10_000,
+            steps: 16,
+            cacheHitPct: 84.0,
+            costUsd: 1.15,
+            maxContext: 194_500,
+            pctOfInput: 71.2,
+            pctOfCost: 62.2,
+          },
+          {
+            model: 'gemini-4-neon-high',
+            modelLabel: 'Gemini 4 Neon High',
+            shortLabel: 'Neon Hi',
+            count: 2,
+            activeCount: 0,
+            totalInput: 85_000,
+            output: 4_200,
+            steps: 8,
+            cacheHitPct: 74.5,
+            costUsd: 0.70,
+            maxContext: 112_000,
+            pctOfInput: 28.8,
+            pctOfCost: 37.8,
+          },
+        ],
+        roles: [
+          { role: 'Code Explorer', count: 3, activeCount: 1, models: ['Helium Med'], totalInput: 210_000, output: 10_000, costUsd: 1.15, maxContext: 194_500 },
+          { role: 'Test Runner', count: 2, activeCount: 0, models: ['Neon Hi'], totalInput: 85_000, output: 4_200, costUsd: 0.70, maxContext: 112_000 },
+        ],
+        items: [
+          {
+            id: helperId,
+            role: 'Code Explorer',
+            isRunning: true,
+            status: 'running',
+            model: 'gemini-helium-medium',
+            modelLabel: 'Gemini Helium Medium',
+            shortModel: 'Helium Med',
+            steps: 5,
+            totalInput: 65_000,
+            cacheHitPct: 84,
+            output: 2_800,
+            currentContext: 112_000,
+            contextWindow: 512_000,
+            fillPct: 21.9,
+          },
+          {
+            id: 'cccccccc-1111-2222-3333-444444444444',
+            role: 'Test Runner',
+            model: 'gemini-4-neon-high',
+            modelLabel: 'Gemini 4 Neon High',
+            shortModel: 'Neon Hi',
+            steps: 3,
+            totalInput: 30_000,
+            cacheHitPct: 76,
+            output: 1_400,
+            currentContext: 194_500,
+            contextWindow: 512_000,
+            fillPct: 38.0,
+          },
+          {
+            id: 'dddddddd-1111-2222-3333-444444444444',
+            role: 'Code Explorer',
+            model: 'gemini-helium-medium',
+            modelLabel: 'Gemini Helium Medium',
+            shortModel: 'Helium Med',
+            steps: 4,
+            totalInput: 70_000,
+            cacheHitPct: 85,
+            output: 3_000,
+            currentContext: 80_000,
+            contextWindow: 512_000,
+            fillPct: 15.6,
+          },
+          {
+            id: 'eeeeeeee-1111-2222-3333-444444444444',
+            role: 'Code Explorer',
+            model: 'gemini-helium-medium',
+            modelLabel: 'Gemini Helium Medium',
+            shortModel: 'Helium Med',
+            steps: 4,
+            totalInput: 75_000,
+            cacheHitPct: 82,
+            output: 3_200,
+            currentContext: 90_000,
+            contextWindow: 512_000,
+            fillPct: 17.6,
+          },
+          {
+            id: 'ffffffff-1111-2222-3333-444444444444',
+            role: 'Test Runner',
+            model: 'gemini-4-neon-high',
+            modelLabel: 'Gemini 4 Neon High',
+            shortModel: 'Neon Hi',
+            steps: 8,
+            totalInput: 55_000,
+            cacheHitPct: 72,
+            output: 3_800,
+            currentContext: 105_000,
+            contextWindow: 512_000,
+            fillPct: 20.5,
+          },
+        ],
+      },
+      speed: {
+        latestTps: 215.9,
+        avgTps: 295.2,
+        latestTtftSec: 3.63,
+        avgTtftSec: 5.8,
+        validSpeedSteps: 135,
+        totalCalls: 135,
+        latestThinkingTokens: 41,
+        latestResponseOutputTokens: 4363,
+      },
+      totals: { costUsd: 12.34 },
+    });
+
+    app.render(baseSnap);
+
+    // Bar preserves width/className contract without clashing track border while rendering 5 segments
+    assert.equal(ctxBar.style.width, '62.9%');
+    assert.equal(ctxBar.className, 'bar-fill warn');
+    assert.equal(ctxBar.getAttribute('data-segmented'), 'true');
+    assert.equal(trackEl.hasAttribute('data-pressure'), false);
+    assert.equal(ctxBar.children.length, 5);
+
+    // Live speed micro-strip and tooltip render cleanly
+    const speedStrip = doc.getElementById('speed-strip');
+    assert.equal(speedStrip.classList.contains('hidden'), false);
+    assert.ok(speedStrip.textContent.includes('215.9 tok/s'));
+    assert.ok(speedStrip.textContent.includes('3.6s first'));
+    assert.ok(speedStrip.textContent.includes('$12.34'));
+    dispatchPointer(speedStrip, 'pointerover', { clientX: 80, clientY: 130 });
+    assert.ok(tip.innerHTML.includes('Model speed'));
+    assert.ok(tip.innerHTML.includes('295.2 tok/s'));
+    assert.ok(tip.innerHTML.includes('135/135 steps'));
+
+    // Swarm & Models bar renders model-split segments with hover dimming and tooltips
+    const swarmSection = doc.getElementById('swarm-section');
+    const swarmBar = doc.getElementById('swarm-model-bar');
+    assert.equal(swarmSection.classList.contains('hidden'), false);
+    assert.equal(doc.getElementById('swarm-active-pill').textContent, '1 active');
+    assert.ok(doc.getElementById('swarm-meta').textContent.includes('5 workers'));
+    assert.equal(swarmBar.children.length, 2);
+    const heliumSeg = swarmBar.querySelector('[data-model-key="gemini-helium-medium"]');
+    assert.ok(heliumSeg);
+    dispatchPointer(heliumSeg, 'pointerover', { clientX: 110, clientY: 220 });
+    assert.equal(swarmBar.getAttribute('data-has-hover'), 'true');
+    assert.equal(heliumSeg.classList.contains('is-hovered'), true);
+    assert.ok(tip.innerHTML.includes('Gemini Helium Medium'));
+    assert.ok(tip.innerHTML.includes('62.2% of swarm cost'));
+    dispatchPointer(heliumSeg, 'pointerout', { clientX: 0, clientY: 0, relatedTarget: doc.body });
+    assert.equal(swarmBar.hasAttribute('data-has-hover'), false);
+
+    // Swarm overview tooltip shows role breakdown
+    dispatchPointer(doc.getElementById('swarm-trigger'), 'pointerover', { clientX: 70, clientY: 210 });
+    assert.ok(tip.innerHTML.includes('Swarm &amp; Subagents (5)'));
+    assert.ok(tip.innerHTML.includes('Code Explorer'));
+    assert.ok(tip.innerHTML.includes('Test Runner'));
+
+    const toolSeg = ctxBar.querySelector('[data-seg-key="tool_results"]');
+    const assistSeg = ctxBar.querySelector('[data-seg-key="assistant"]');
+    assert.ok(toolSeg);
+    assert.ok(assistSeg);
+
+    // Hovering a segment dims siblings via data-has-hover + .is-hovered and opens rich tooltip
+    dispatchPointer(toolSeg, 'pointerover', { clientX: 90, clientY: 110 });
+    assert.equal(ctxBar.getAttribute('data-has-hover'), 'true');
+    assert.equal(toolSeg.classList.contains('is-hovered'), true);
+    assert.equal(assistSeg.classList.contains('is-hovered'), false);
+    assert.equal(tip.classList.contains('hidden'), false);
+    assert.ok(tip.innerHTML.includes('Tool Results'));
+    assert.ok(tip.innerHTML.includes('60.9%'));
+    assert.ok(tip.innerHTML.includes('38.3%'));
+    assert.ok(tip.innerHTML.includes('read_file'));
+    assert.ok(tip.innerHTML.includes('run_command'));
+
+    // Re-render preserves segment DOM identity & hover state across polls
+    app.render(baseSnap);
+    assert.equal(ctxBar.querySelector('[data-seg-key="tool_results"]'), toolSeg);
+    assert.equal(ctxBar.getAttribute('data-has-hover'), 'true');
+
+    // Leaving segment clears hover dimming
+    dispatchPointer(toolSeg, 'pointerout', { clientX: 0, clientY: 0, relatedTarget: doc.body });
+    assert.equal(ctxBar.hasAttribute('data-has-hover'), false);
+    assert.equal(toolSeg.classList.contains('is-hovered'), false);
+
+    // Clicking Tool Results segment filters Recent replies and dims non-matching chart bars
+    toolSeg.dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(ctxBar.getAttribute('data-has-filter'), 'true');
+    assert.equal(toolSeg.classList.contains('is-selected'), true);
+    assert.equal(toolSeg.getAttribute('aria-pressed'), 'true');
+    assert.equal(filterChip.classList.contains('hidden'), false);
+    assert.ok(filterChip.textContent.includes('Tool Results (1)'));
+    assert.equal(doc.querySelectorAll('#steps-list .step-row').length, 1);
+    assert.equal(doc.querySelector('#steps-list .step-row').dataset.turn, '2');
+    assert.equal(doc.querySelector('.bar-col[data-turn="2"]').classList.contains('bar-cat-match'), true);
+    assert.equal(doc.querySelector('.bar-col[data-turn="3"]').classList.contains('bar-cat-dim'), true);
+
+    // Clicking filter chip clears category filter
+    filterChip.dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(ctxBar.hasAttribute('data-has-filter'), false);
+    assert.equal(filterChip.classList.contains('hidden'), true);
+    assert.equal(doc.querySelectorAll('#steps-list .step-row').length, 3);
+    assert.equal(doc.querySelector('.bar-col[data-turn="3"]').classList.contains('bar-cat-dim'), false);
+
+    // Inline worker strip renders Main + W1..W4 + overflow picker toggle
+    assert.equal(workerStrip.classList.contains('hidden'), false);
+    const pills = workerStrip.querySelectorAll('.worker-pill');
+    assert.equal(pills.length, 6);
+    assert.equal(pills[0].textContent, 'Main 62.9%');
+    assert.equal(pills[0].classList.contains('is-active'), true);
+    assert.equal(pills[1].textContent, 'W1 22%');
+    assert.ok(pills[1].querySelector('.worker-dot'));
+    assert.equal(pills[2].textContent, 'W2 38%');
+    assert.ok(pills[5].textContent.includes('+1 more'));
+
+    // Overflow pill toggles expandable worker picker listing all 5 workers with model tags
+    const picker = doc.getElementById('worker-picker');
+    assert.equal(picker.classList.contains('hidden'), true);
+    pills[5].dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(picker.classList.contains('hidden'), false);
+    assert.equal(picker.querySelectorAll('.worker-picker-item').length, 5);
+    assert.ok(picker.textContent.includes('Helium Med'));
+
+    dispatchPointer(pills[1], 'pointerover', { clientX: 140, clientY: 95 });
+    assert.ok(tip.innerHTML.includes('Code Explorer (W1)'));
+    assert.ok(tip.innerHTML.includes('112k / 512k (21.9%)'));
+
+    // Switching worker via mock sidecar fetch updates Chat space, shows Inspect banner, and Back to Main returns
+    const workerSnap = makeSnapshot({
+      conversationId: helperId,
+      model: 'gemini-helium-medium',
+      modelLabel: 'Gemini Helium Medium',
+      modelFamily: 'gemini',
+      contextWindow: 512_000,
+      currentContext: 112_000,
+      remainingTokens: 400_000,
+      fillPct: 21.9,
+      contextBreakdown: {
+        totalTokens: 112_000,
+        contextWindow: 512_000,
+        basis: 'delta_attributed',
+        segments: [
+          { key: 'tool_results', label: 'Tool Results', tokens: 80_000, pctOfContext: 71.4, pctOfWindow: 15.6, count: 12 },
+          { key: 'system_tools', label: 'System & Tools', tokens: 32_000, pctOfContext: 28.6, pctOfWindow: 6.3, count: 0 },
+        ],
+      },
+      steps: [makeStep(1, { totalContext: 112_000, model: 'gemini-helium-medium', modelLabel: 'Gemini Helium Medium' })],
+    });
+    dom.window.sidecar = {
+      conversationId: baseSnap.conversationId,
+      fetch: async (url) => ({
+        ok: true,
+        status: 200,
+        async json() {
+          assert.ok(String(url).includes(helperId));
+          return workerSnap;
+        },
+      }),
+    };
+
+    pills[1].dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(doc.getElementById('ctx-current').textContent, '112k');
+    assert.equal(workerStrip.querySelector('[data-agent-id="' + helperId + '"]').classList.contains('is-active'), true);
+    assert.equal(picker.classList.contains('hidden'), true);
+    assert.equal(doc.getElementById('inspect-banner').classList.contains('hidden'), false);
+    assert.ok(doc.getElementById('inspect-banner-text').textContent.includes('Inspecting Code Explorer (W1)'));
+    assert.equal(ctxBar.children.length, 2);
+
+    // Clicking Back to Main returns immediately to main snapshot
+    doc.getElementById('inspect-back-btn').dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(doc.getElementById('ctx-current').textContent, '322k');
+    assert.equal(doc.getElementById('inspect-banner').classList.contains('hidden'), true);
+    assert.equal(pills[0].classList.contains('is-active'), true);
+    assert.equal(ctxBar.children.length, 5);
+
+    // Chart defaults to Breakdown stacked mode when categoryBreakdown exists, shows individualized percentages on hover, and toggles to Cache
+    const modeToggle = doc.getElementById('chart-mode-toggle');
+    const chartLegend = doc.getElementById('chart-legend');
+    assert.equal(modeToggle.classList.contains('hidden'), false);
+    assert.equal(chartLegend.classList.contains('hidden'), true);
+    const bar3 = doc.querySelector('.bar-col[data-turn="3"]');
+    assert.equal(bar3.querySelector('.seg-reused').style.display, 'none');
+    assert.equal(bar3.querySelector('.seg-cat.seg-tool_results').style.display, '');
+    dispatchPointer(bar3, 'pointerover', { clientX: 200, clientY: 320 });
+    assert.ok(tip.innerHTML.includes('Tool Results'));
+    assert.ok(tip.innerHTML.includes('60.9%'));
+    assert.ok(tip.innerHTML.includes('Assistant'));
+    assert.ok(tip.innerHTML.includes('22.4%'));
+
+    doc.getElementById('chart-mode-cache').dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(chartLegend.classList.contains('hidden'), false);
+    assert.equal(bar3.querySelector('.seg-reused').style.display, '');
+    assert.equal(bar3.querySelector('.seg-cat.seg-tool_results').style.display, 'none');
+
+    // Spikes filter button filters Recent replies down to notable turns (delta >= 5k: turns 1 & 2, excluding turn 3 with +400)
+    const spikesBtn = doc.getElementById('steps-spikes-btn');
+    assert.equal(spikesBtn.classList.contains('hidden'), false);
+    assert.equal(spikesBtn.textContent, 'Spikes (2)');
+    spikesBtn.dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
+    assert.equal(spikesBtn.classList.contains('is-active'), true);
+    assert.equal(doc.getElementById('steps-body').classList.contains('hidden'), false);
+    assert.equal(doc.querySelectorAll('#steps-list .step-row').length, 2);
+    assert.equal(doc.querySelector('#steps-list .step-row[data-turn="3"]'), null);
   } finally {
     app.destroy();
   }

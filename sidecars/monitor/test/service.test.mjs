@@ -21,6 +21,7 @@ import {
   createMonitorService,
   findAppDataDirs,
   locateTranscript,
+  pruneSidecarEventsDir,
   readPluginVersion,
 } from '../service.mjs';
 
@@ -1223,6 +1224,36 @@ test('service exposes STATIC_ROUTES /updater-ui.js, folds update state into ETag
     } finally {
       svc.destroy();
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pruneSidecarEventsDir caps old event JSON files, preserves non-JSON files, and handles missing dirs cleanly', async () => {
+  const dir = makeTempDir();
+  try {
+    const missing = await pruneSidecarEventsDir(join(dir, 'does-not-exist'), { maxFiles: 10 });
+    assert.deepEqual(missing, { scanned: 0, removed: 0, kept: 0 });
+
+    const eventsDir = join(dir, 'events');
+    mkdirSync(eventsDir, { recursive: true });
+    for (let i = 1; i <= 25; i += 1) {
+      const stamp = `202612${String(i).padStart(2, '0')}_120000.000_00000000-0000-0000-0000-${String(i).padStart(12, '0')}.json`;
+      writeFileSync(join(eventsDir, stamp), '{}');
+    }
+    writeFileSync(join(eventsDir, 'README.txt'), 'keep me');
+
+    const res = await pruneSidecarEventsDir(eventsDir, { maxFiles: 12 });
+    assert.equal(res.scanned, 25);
+    assert.equal(res.removed, 13);
+    assert.equal(res.kept, 12);
+
+    const remaining = readdirSync(eventsDir).sort();
+    assert.equal(remaining.includes('README.txt'), true);
+    const remainingJson = remaining.filter((f) => f.endsWith('.json'));
+    assert.equal(remainingJson.length, 12);
+    assert.equal(remainingJson[0].startsWith('20261214_'), true);
+    assert.equal(remainingJson[remainingJson.length - 1].startsWith('20261225_'), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

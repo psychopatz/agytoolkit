@@ -120,9 +120,18 @@
     let activeTip = null;
     let restoringFocus = false;
     let reconcilingDom = false;
-    let repliesOpen = true;
+    let repliesOpen = false;
+    let spikesOnly = false;
     let showAllSteps = false;
+    let chartMode = 'breakdown';
     let activeMainTab = 'context';
+    let activeCategoryFilter = null;
+    let hoveredSegKey = null;
+    let hoveredSwarmModel = null;
+    let workerPickerOpen = false;
+    let inspectedHelperId = null;
+    let inspectedHelperSnap = null;
+    let helperFetchSeq = 0;
     let copyTimer = 0;
     let highlightTimer = 0;
     let freshnessTimer = 0;
@@ -134,7 +143,27 @@
     const barParts = new WeakMap();
     const rowParts = new WeakMap();
 
+    const CHART_SEG_ORDER = [
+      'tool_results',
+      'assistant',
+      'system_tools',
+      'subagent',
+      'user_input',
+      'checkpoint',
+    ];
+
+    function isSpikeStep(s) {
+      if (!s) return false;
+      if (s.compacted || s.modelSwitched) return true;
+      if ((Number(s.delta) || 0) >= 5_000) return true;
+      const hit = Number(s.cacheHitPct) || 0;
+      const tot = Number(s.totalContext) || 0;
+      return hit < 30 && tot >= 20_000;
+    }
+
     const getConvId = () => win.sidecar?.conversationId || params.get('conversationId') || '';
+    const getDisplaySnap = () =>
+      inspectedHelperId && inspectedHelperSnap?.hasData ? inspectedHelperSnap : lastSnap;
 
     const updaterUi = updaterMod?.createUpdaterUi
       ? updaterMod.createUpdaterUi({
@@ -349,7 +378,13 @@
           tt: el.dataset.tt,
           turn: el.dataset.turn ?? '',
           ttIdx: el.dataset.ttIdx ?? '',
+          segKey: el.dataset.segKey ?? '',
+          workerId: el.dataset.workerId ?? '',
+          modelKey: el.dataset.modelKey ?? '',
         };
+      }
+      if (el.dataset?.agentId) {
+        return { agentId: el.dataset.agentId };
       }
       return null;
     }
@@ -357,16 +392,28 @@
     function sameDesc(a, b) {
       if (!a || !b) return false;
       if (a.id || b.id) return a.id === b.id;
-      return a.tt === b.tt && a.turn === b.turn && a.ttIdx === b.ttIdx;
+      if (a.agentId || b.agentId) return a.agentId === b.agentId;
+      return (
+        a.tt === b.tt &&
+        a.turn === b.turn &&
+        a.ttIdx === b.ttIdx &&
+        a.segKey === b.segKey &&
+        a.workerId === b.workerId &&
+        a.modelKey === b.modelKey
+      );
     }
 
     function resolveElement(desc) {
       if (!desc) return null;
       if (desc.id) return $(desc.id);
+      if (desc.agentId) return doc.querySelector(`[data-agent-id="${desc.agentId}"]`);
       if (!desc.tt) return null;
       let selector = `[data-tt="${desc.tt}"]`;
       if (desc.turn !== '') selector += `[data-turn="${desc.turn}"]`;
       if (desc.ttIdx !== '') selector += `[data-tt-idx="${desc.ttIdx}"]`;
+      if (desc.segKey !== '') selector += `[data-seg-key="${desc.segKey}"]`;
+      if (desc.workerId !== '') selector += `[data-worker-id="${desc.workerId}"]`;
+      if (desc.modelKey !== '') selector += `[data-model-key="${desc.modelKey}"]`;
       return doc.querySelector(selector);
     }
 
@@ -488,14 +535,26 @@
     function buildTooltipHtml(target) {
       const key = target.dataset?.tt;
       if (!key) return '';
+      const displaySnap = getDisplaySnap();
       if (key === 'guide-heavy' || key === 'guide-compact') {
-        if (!lastSnap?.hasData || !chartGuides?.buildGuideTooltipHtml) return '';
-        const thresholds = chartGuides.resolveGuideThresholds(lastSnap);
-        return chartGuides.buildGuideTooltipHtml(key, lastSnap, thresholds);
+        if (!displaySnap?.hasData || !chartGuides?.buildGuideTooltipHtml) return '';
+        const thresholds = chartGuides.resolveGuideThresholds(displaySnap);
+        return chartGuides.buildGuideTooltipHtml(key, displaySnap, thresholds);
       }
       if (!calmSummary?.buildTooltipHtml) return '';
       const step = target.dataset?.turn != null ? stepByTurn.get(Number(target.dataset.turn)) : undefined;
-      return calmSummary.buildTooltipHtml(key, { snap: lastSnap, step, doc });
+      return calmSummary.buildTooltipHtml(key, {
+        snap: displaySnap,
+        rootSnap: lastSnap,
+        step,
+        doc,
+        segKey: target.dataset?.segKey || '',
+        workerId: target.dataset?.workerId || '',
+        modelKey: target.dataset?.modelKey || '',
+        colorIdx: Number(target.dataset?.colorIdx) || 0,
+        activeCategoryFilter,
+        activeAgentId: inspectedHelperId || 'main',
+      });
     }
 
     function showTooltipFor(target, clientX, clientY, trigger) {
@@ -563,6 +622,40 @@
       return node.nodeType === 1 ? node : node.parentElement || null;
     }
 
+    function setHoveredSegment(segKey) {
+      const next = segKey || null;
+      if (next === hoveredSegKey) return;
+      hoveredSegKey = next;
+      const barEl = $('ctx-bar');
+      if (!barEl) return;
+      if (next) {
+        barEl.setAttribute('data-has-hover', 'true');
+      } else {
+        barEl.removeAttribute('data-has-hover');
+      }
+      for (const child of Array.from(barEl.children)) {
+        const isHit = Boolean(next && child.dataset?.segKey === next);
+        child.classList.toggle('is-hovered', isHit);
+      }
+    }
+
+    function setHoveredSwarmModel(modelKey) {
+      const next = modelKey || null;
+      if (next === hoveredSwarmModel) return;
+      hoveredSwarmModel = next;
+      const barEl = $('swarm-model-bar');
+      if (!barEl) return;
+      if (next) {
+        barEl.setAttribute('data-has-hover', 'true');
+      } else {
+        barEl.removeAttribute('data-has-hover');
+      }
+      for (const child of Array.from(barEl.children)) {
+        const isHit = Boolean(next && child.dataset?.modelKey === next);
+        child.classList.toggle('is-hovered', isHit);
+      }
+    }
+
     function onPointerOver(e) {
       const eventEl = toElement(e.target);
       const stepRow = eventEl?.closest?.('.step-row[data-turn]');
@@ -571,6 +664,12 @@
       } else if (!eventEl?.closest?.('.steps-list')) {
         setLinkedBar(null);
       }
+
+      const segBtn = eventEl?.closest?.('.ctx-seg[data-seg-key]');
+      setHoveredSegment(segBtn ? segBtn.dataset.segKey : null);
+
+      const swarmSeg = eventEl?.closest?.('.swarm-seg[data-model-key]');
+      setHoveredSwarmModel(swarmSeg ? swarmSeg.dataset.modelKey : null);
 
       const target = eventEl?.closest?.('[data-tt]');
       if (!target || updaterUi?.isOpen?.() || budgetUi?.isOpen?.() || cockpitUi?.isOpen?.()) {
@@ -607,6 +706,18 @@
         setLinkedBar(nextRow ? Number(nextRow.dataset.turn) : null);
       }
 
+      const outSeg = eventEl?.closest?.('.ctx-seg[data-seg-key]');
+      if (outSeg) {
+        const nextSeg = relatedEl?.closest?.('.ctx-seg[data-seg-key]');
+        setHoveredSegment(nextSeg ? nextSeg.dataset.segKey : null);
+      }
+
+      const outSwarm = eventEl?.closest?.('.swarm-seg[data-model-key]');
+      if (outSwarm) {
+        const nextSwarm = relatedEl?.closest?.('.swarm-seg[data-model-key]');
+        setHoveredSwarmModel(nextSwarm ? nextSwarm.dataset.modelKey : null);
+      }
+
       if (!activeTip || activeTip.trigger !== 'pointer') return;
       const related = relatedEl?.closest?.('[data-tt]');
       if (!related) hideTooltip();
@@ -616,6 +727,10 @@
       if (restoringFocus) return;
       if (updaterUi?.isOpen?.() || budgetUi?.isOpen?.() || cockpitUi?.isOpen?.()) return;
       const eventEl = toElement(e.target);
+      const segBtn = eventEl?.closest?.('.ctx-seg[data-seg-key]');
+      if (segBtn) setHoveredSegment(segBtn.dataset.segKey);
+      const swarmSeg = eventEl?.closest?.('.swarm-seg[data-model-key]');
+      if (swarmSeg) setHoveredSwarmModel(swarmSeg.dataset.modelKey);
       const target = eventEl?.closest?.('[data-tt]');
       if (!target) return;
       if (activeTip?.trigger === 'pointer' && activeTip.target === target) return;
@@ -624,10 +739,20 @@
 
     function onFocusOut(e) {
       if (restoringFocus || reconcilingDom) return;
-      if (!activeTip || activeTip.trigger !== 'focus') return;
       const eventEl = toElement(e.target);
-      if (eventEl?.closest?.('[data-tt]') !== activeTip.target) return;
       const relatedEl = toElement(e.relatedTarget);
+      const outSeg = eventEl?.closest?.('.ctx-seg[data-seg-key]');
+      if (outSeg) {
+        const nextSeg = relatedEl?.closest?.('.ctx-seg[data-seg-key]');
+        setHoveredSegment(nextSeg ? nextSeg.dataset.segKey : null);
+      }
+      const outSwarm = eventEl?.closest?.('.swarm-seg[data-model-key]');
+      if (outSwarm) {
+        const nextSwarm = relatedEl?.closest?.('.swarm-seg[data-model-key]');
+        setHoveredSwarmModel(nextSwarm ? nextSwarm.dataset.modelKey : null);
+      }
+      if (!activeTip || activeTip.trigger !== 'focus') return;
+      if (eventEl?.closest?.('[data-tt]') !== activeTip.target) return;
       if (!relatedEl || !activeTip.target.contains(relatedEl)) {
         hideTooltip();
       }
@@ -694,6 +819,13 @@
       $('dashboard')?.classList.add('hidden');
       renderedConvId = '';
       lastSnap = null;
+      activeCategoryFilter = null;
+      hoveredSegKey = null;
+      hoveredSwarmModel = null;
+      workerPickerOpen = false;
+      inspectedHelperId = null;
+      inspectedHelperSnap = null;
+      helperFetchSeq += 1;
       stepByTurn.clear();
       if (ensureEmptyVisible) {
         const emptyCard = $('empty-state');
@@ -748,21 +880,49 @@
     }
 
     function jumpToStep(turnNum) {
-      if (!lastSnap?.steps?.length) return;
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.steps?.length) return;
       let needRender = false;
       if (!repliesOpen) {
         repliesOpen = true;
         needRender = true;
       }
+      if (activeCategoryFilter) {
+        const targetStep = stepByTurn.get(turnNum);
+        const matchesFilter = Boolean(targetStep?.categoryDeltas?.[activeCategoryFilter] > 0);
+        if (!matchesFilter) {
+          activeCategoryFilter = null;
+          needRender = true;
+        }
+      }
+      if (spikesOnly) {
+        const targetStep = stepByTurn.get(turnNum);
+        if (!isSpikeStep(targetStep)) {
+          spikesOnly = false;
+          needRender = true;
+        }
+      }
       let row = doc.querySelector(`.step-row[data-turn="${turnNum}"]`);
-      if (!row && !showAllSteps && lastSnap.steps.length > 20) {
+      if (!row && !showAllSteps && displaySnap.steps.length > 20) {
         showAllSteps = true;
         needRender = true;
       }
       if (needRender) {
         reconcilingDom = true;
         try {
-          renderSteps(lastSnap.steps);
+          if (displaySnap?.hasData) {
+            const hasLearnedHeadsUp = Boolean(headsUp?.isLearnedHeadsUpActive?.(displaySnap));
+            calmSummary?.renderSummaryCard?.(doc, displaySnap, hasLearnedHeadsUp, {
+              rootSnap: lastSnap,
+              activeAgentId: inspectedHelperId || 'main',
+              activeCategoryFilter,
+              hoveredSegKey,
+              hoveredSwarmModel,
+              workerPickerOpen,
+            });
+            renderChart(displaySnap.steps, displaySnap);
+          }
+          renderSteps(displaySnap.steps);
         } finally {
           reconcilingDom = false;
         }
@@ -778,6 +938,124 @@
       }, 1600);
     }
 
+    function applyCategoryFilter(nextKey) {
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.hasData) return;
+      const prevFocusDesc = captureFocusDesc();
+      activeCategoryFilter = nextKey || null;
+      if (activeCategoryFilter && !repliesOpen) {
+        repliesOpen = true;
+      }
+      reconcilingDom = true;
+      try {
+        const hasLearnedHeadsUp = Boolean(headsUp?.isLearnedHeadsUpActive?.(displaySnap));
+        calmSummary?.renderSummaryCard?.(doc, displaySnap, hasLearnedHeadsUp, {
+          rootSnap: lastSnap,
+          activeAgentId: inspectedHelperId || 'main',
+          activeCategoryFilter,
+          hoveredSegKey,
+          hoveredSwarmModel,
+          workerPickerOpen,
+        });
+        renderChart(displaySnap.steps, displaySnap);
+        renderSteps(displaySnap.steps);
+      } finally {
+        reconcilingDom = false;
+      }
+      restoreFocusIfNeeded(prevFocusDesc);
+      syncActiveTooltip();
+    }
+
+    function onCtxBarClick(e) {
+      const segBtn = toElement(e.target)?.closest?.('.ctx-seg[data-seg-key]');
+      if (!segBtn) return;
+      const key = segBtn.dataset.segKey;
+      if (!key) return;
+      applyCategoryFilter(activeCategoryFilter === key ? null : key);
+    }
+
+    function onStepsFilterChipClick() {
+      if (!activeCategoryFilter) return;
+      applyCategoryFilter(null);
+    }
+
+    async function loadInspectedHelper(helperId) {
+      const seq = ++helperFetchSeq;
+      try {
+        const qs = new SearchParams();
+        qs.set('conversationId', helperId);
+        const f = win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn;
+        if (typeof f !== 'function') return;
+        const res = await f(`/api/context?${qs.toString()}`, { method: 'GET' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (destroyed || seq !== helperFetchSeq || inspectedHelperId !== helperId) return;
+        if (data && data.hasData) {
+          inspectedHelperSnap = data;
+          if (lastSnap) {
+            renderActiveView();
+          }
+        }
+      } catch {
+        // Keep main view on helper fetch failure.
+      }
+    }
+
+    function selectInspectedAgent(agentId) {
+      if (!agentId || !lastSnap?.hasData) return;
+      if (agentId === 'main') {
+        if (!inspectedHelperId && !workerPickerOpen) return;
+        inspectedHelperId = null;
+        inspectedHelperSnap = null;
+        workerPickerOpen = false;
+        activeCategoryFilter = null;
+        hoveredSegKey = null;
+        helperFetchSeq += 1;
+        hideTooltip();
+        renderActiveView();
+        return;
+      }
+      if (inspectedHelperId === agentId) {
+        if (workerPickerOpen) {
+          workerPickerOpen = false;
+          calmSummary?.renderWorkerStrip?.(doc, lastSnap, inspectedHelperId, false);
+        }
+        return;
+      }
+      inspectedHelperId = agentId;
+      inspectedHelperSnap = null;
+      workerPickerOpen = false;
+      activeCategoryFilter = null;
+      hoveredSegKey = null;
+      hideTooltip();
+      calmSummary?.renderWorkerStrip?.(doc, lastSnap, inspectedHelperId, false);
+      void loadInspectedHelper(agentId);
+    }
+
+    function onWorkerStripClick(e) {
+      const pill = toElement(e.target)?.closest?.('.worker-pill[data-agent-id]');
+      if (!pill || !lastSnap?.hasData) return;
+      const agentId = pill.dataset.agentId;
+      if (!agentId) return;
+      if (agentId === '__more__') {
+        workerPickerOpen = !workerPickerOpen;
+        hideTooltip();
+        calmSummary?.renderWorkerStrip?.(doc, lastSnap, inspectedHelperId || 'main', workerPickerOpen);
+        return;
+      }
+      selectInspectedAgent(agentId);
+    }
+
+    function onWorkerPickerClick(e) {
+      const item = toElement(e.target)?.closest?.('.worker-picker-item[data-agent-id]');
+      if (!item) return;
+      selectInspectedAgent(item.dataset.agentId);
+    }
+
+    function onInspectBackClick() {
+      selectInspectedAgent('main');
+    }
+
     function onChartClick(e) {
       const bar = toElement(e.target)?.closest?.('.bar-col[data-turn]');
       if (bar) jumpToStep(Number(bar.dataset.turn));
@@ -791,13 +1069,48 @@
       jumpToStep(Number(bar.dataset.turn));
     }
 
+    function onChartModeClick(e) {
+      const btn = toElement(e.target)?.closest?.('.chart-mode-btn[data-chart-mode]');
+      if (!btn) return;
+      const next = btn.dataset.chartMode === 'cache' ? 'cache' : 'breakdown';
+      if (next === chartMode) return;
+      chartMode = next;
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.steps?.length) return;
+      reconcilingDom = true;
+      try {
+        renderChart(displaySnap.steps, displaySnap);
+      } finally {
+        reconcilingDom = false;
+      }
+    }
+
+    function onSpikesToggleClick() {
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.steps?.length) return;
+      const prevFocusDesc = captureFocusDesc();
+      spikesOnly = !spikesOnly;
+      if (spikesOnly && !repliesOpen) {
+        repliesOpen = true;
+      }
+      reconcilingDom = true;
+      try {
+        renderSteps(displaySnap.steps);
+      } finally {
+        reconcilingDom = false;
+      }
+      restoreFocusIfNeeded(prevFocusDesc);
+      syncActiveTooltip();
+    }
+
     function onRepliesToggleClick() {
-      if (!lastSnap?.steps?.length) return;
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.steps?.length) return;
       const prevFocusDesc = captureFocusDesc();
       repliesOpen = !repliesOpen;
       reconcilingDom = true;
       try {
-        renderSteps(lastSnap.steps);
+        renderSteps(displaySnap.steps);
       } finally {
         reconcilingDom = false;
       }
@@ -806,12 +1119,13 @@
     }
 
     function onStepsToggleClick() {
-      if (!lastSnap?.steps?.length) return;
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.steps?.length) return;
       const prevFocusDesc = captureFocusDesc();
       showAllSteps = !showAllSteps;
       reconcilingDom = true;
       try {
-        renderSteps(lastSnap.steps);
+        renderSteps(displaySnap.steps);
       } finally {
         reconcilingDom = false;
       }
@@ -820,7 +1134,7 @@
     }
 
     function renderFreshness() {
-      calmSummary?.renderFreshness?.(doc, lastSnap, now());
+      calmSummary?.renderFreshness?.(doc, getDisplaySnap(), now());
     }
 
     function createBarNode() {
@@ -847,6 +1161,16 @@
 
       stackEl.appendChild(reusedEl);
       stackEl.appendChild(freshEl);
+
+      const catSegs = {};
+      for (const key of CHART_SEG_ORDER) {
+        const segEl = doc.createElement('div');
+        segEl.className = `seg-cat seg-${key}`;
+        segEl.style.display = 'none';
+        stackEl.appendChild(segEl);
+        catSegs[key] = segEl;
+      }
+
       col.appendChild(stackEl);
 
       barParts.set(col, {
@@ -856,11 +1180,12 @@
         stackEl,
         reusedEl,
         freshEl,
+        catSegs,
       });
       return col;
     }
 
-    function updateBarNode(col, s, scaleMax) {
+    function updateBarNode(col, s, scaleMax, effectiveMode = 'cache') {
       const parts = barParts.get(col);
       const rawTotal = Number(s.totalContext);
       const safeTotal = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0;
@@ -873,6 +1198,9 @@
 
       col.classList.toggle('compacted-bar', Boolean(s.compacted));
       col.classList.toggle('switch-bar', Boolean(s.modelSwitched));
+      const catMatch = Boolean(activeCategoryFilter && (Number(s.categoryDeltas?.[activeCategoryFilter]) || 0) > 0);
+      col.classList.toggle('bar-cat-match', catMatch);
+      col.classList.toggle('bar-cat-dim', Boolean(activeCategoryFilter && !catMatch));
       const turnStr = String(s.turnNum);
       if (col.dataset.turn !== turnStr) col.dataset.turn = turnStr;
       const hitNum = Number(s.cacheHitPct);
@@ -880,7 +1208,7 @@
       const label = `Reply ${s.turnNum}: ${fmtExact(safeTotal)} tokens, ${safeHit}% reused`;
       if (col.getAttribute('aria-label') !== label) col.setAttribute('aria-label', label);
 
-      const { markersEl, compactedDot, switchDot, stackEl, reusedEl, freshEl } = parts;
+      const { markersEl, compactedDot, switchDot, stackEl, reusedEl, freshEl, catSegs } = parts;
       if (s.compacted || s.modelSwitched) {
         if (markersEl.parentNode !== col) col.insertBefore(markersEl, stackEl);
         if (s.compacted) {
@@ -900,8 +1228,43 @@
       }
 
       stackEl.style.height = `${totalH.toFixed(2)}%`;
-      reusedEl.style.height = `${reusedShare.toFixed(2)}%`;
-      freshEl.style.height = `${freshShare.toFixed(2)}%`;
+
+      const bd = effectiveMode === 'breakdown' && s.categoryBreakdown && typeof s.categoryBreakdown === 'object'
+        ? s.categoryBreakdown
+        : null;
+      let bdSum = 0;
+      if (bd) {
+        for (const key of CHART_SEG_ORDER) {
+          const val = Number(bd[key]);
+          if (Number.isFinite(val) && val > 0) bdSum += val;
+        }
+      }
+
+      if (bd && bdSum > 0) {
+        reusedEl.style.display = 'none';
+        freshEl.style.display = 'none';
+        for (const key of CHART_SEG_ORDER) {
+          const el = catSegs[key];
+          const val = Number(bd[key]);
+          if (Number.isFinite(val) && val > 0) {
+            el.style.display = '';
+            el.style.height = `${((val / bdSum) * 100).toFixed(2)}%`;
+          } else {
+            el.style.display = 'none';
+            el.style.height = '0%';
+          }
+        }
+      } else {
+        reusedEl.style.display = '';
+        freshEl.style.display = '';
+        reusedEl.style.height = `${reusedShare.toFixed(2)}%`;
+        freshEl.style.height = `${freshShare.toFixed(2)}%`;
+        for (const key of CHART_SEG_ORDER) {
+          const el = catSegs[key];
+          el.style.display = 'none';
+          el.style.height = '0%';
+        }
+      }
     }
 
     function renderChart(steps, snap = lastSnap) {
@@ -909,14 +1272,42 @@
       const yMaxEl = $('chart-y-max');
       const yMidEl = $('chart-y-mid');
       const xAxisEl = $('chart-axis-x');
+      const modeToggleEl = $('chart-mode-toggle');
+      const legendEl = $('chart-legend');
+      const modeBreakdownBtn = $('chart-mode-breakdown');
+      const modeCacheBtn = $('chart-mode-cache');
       const chartSteps = Array.isArray(steps) ? steps.slice(-40) : [];
       if (!chartSteps.length) {
         reconcileChildren(wrap, [], (s) => String(s.turnNum), createBarNode, () => {});
         yMaxEl.textContent = '0';
         yMidEl.textContent = '0';
         xAxisEl.textContent = '';
+        modeToggleEl?.classList.add('hidden');
+        legendEl?.classList.remove('hidden');
         chartGuides?.clearChartGuides?.(doc);
         return;
+      }
+
+      const hasBreakdown = chartSteps.some(
+        (s) => s?.categoryBreakdown && typeof s.categoryBreakdown === 'object' && Object.keys(s.categoryBreakdown).length > 0
+      );
+      const effectiveMode = hasBreakdown && chartMode === 'breakdown' ? 'breakdown' : 'cache';
+
+      if (modeToggleEl) {
+        modeToggleEl.classList.toggle('hidden', !hasBreakdown);
+      }
+      if (modeBreakdownBtn) {
+        const isBd = effectiveMode === 'breakdown';
+        modeBreakdownBtn.classList.toggle('is-active', isBd);
+        modeBreakdownBtn.setAttribute('aria-pressed', String(isBd));
+      }
+      if (modeCacheBtn) {
+        const isCa = effectiveMode === 'cache';
+        modeCacheBtn.classList.toggle('is-active', isCa);
+        modeCacheBtn.setAttribute('aria-pressed', String(isCa));
+      }
+      if (legendEl) {
+        legendEl.classList.toggle('hidden', effectiveMode === 'breakdown');
       }
 
       const thresholds = chartGuides?.resolveGuideThresholds?.(snap) || null;
@@ -938,7 +1329,7 @@
         chartSteps,
         (s) => String(s.turnNum),
         createBarNode,
-        (node, s) => updateBarNode(node, s, scaleMax)
+        (node, s) => updateBarNode(node, s, scaleMax, effectiveMode)
       );
 
       const first = chartSteps[0].turnNum;
@@ -1112,16 +1503,54 @@
       const repliesMeta = $('replies-meta');
       const repliesToggle = $('replies-toggle');
       const stepsBody = $('steps-body');
+      const filterChip = $('steps-filter-chip');
+      const spikesBtn = $('steps-spikes-btn');
+      const displaySnap = getDisplaySnap();
 
       const safeSteps = Array.isArray(steps) ? steps : [];
-      const reversed = [...safeSteps].reverse();
-      const totalCount = lastSnap?.modelSteps || safeSteps.length;
+      const catFiltered = activeCategoryFilter
+        ? safeSteps.filter((s) => (Number(s?.categoryDeltas?.[activeCategoryFilter]) || 0) > 0)
+        : safeSteps;
+      const spikeCount = catFiltered.filter(isSpikeStep).length;
+      if (spikesOnly && spikeCount === 0) spikesOnly = false;
+      const filteredSteps = spikesOnly ? catFiltered.filter(isSpikeStep) : catFiltered;
+      const reversed = [...filteredSteps].reverse();
+      const totalCount = displaySnap?.modelSteps || safeSteps.length;
       const limit = showAllSteps ? reversed.length : 20;
       const recent = reversed.slice(0, limit);
 
+      if (spikesBtn) {
+        if (spikeCount > 0) {
+          const label = `Spikes (${spikeCount})`;
+          if (spikesBtn.textContent !== label) spikesBtn.textContent = label;
+          spikesBtn.classList.remove('hidden');
+          spikesBtn.classList.toggle('is-active', spikesOnly);
+          spikesBtn.setAttribute('aria-pressed', String(spikesOnly));
+        } else {
+          spikesBtn.classList.add('hidden');
+          spikesBtn.classList.remove('is-active');
+          spikesBtn.setAttribute('aria-pressed', 'false');
+        }
+      }
+
+      if (filterChip) {
+        if (activeCategoryFilter) {
+          const segLabel =
+            calmSummary?.SEGMENT_META?.[activeCategoryFilter]?.label || activeCategoryFilter;
+          const chipHtml =
+            `<span class="seg-dot seg-${esc(activeCategoryFilter)}"></span>` +
+            `${esc(segLabel)} (${filteredSteps.length}) ×`;
+          if (filterChip.innerHTML !== chipHtml) filterChip.innerHTML = chipHtml;
+          filterChip.classList.remove('hidden');
+        } else {
+          filterChip.classList.add('hidden');
+          if (filterChip.textContent) filterChip.textContent = '';
+        }
+      }
+
       if (repliesMeta) {
         const metaInfo = calmSummary?.formatRepliesMeta
-          ? calmSummary.formatRepliesMeta(lastSnap)
+          ? calmSummary.formatRepliesMeta(displaySnap)
           : { text: `(${totalCount})` };
         if (metaInfo && typeof metaInfo === 'object' && typeof metaInfo.html === 'string') {
           if (repliesMeta.innerHTML !== metaInfo.html) repliesMeta.innerHTML = metaInfo.html;
@@ -1153,6 +1582,48 @@
         createStepRowNode,
         updateStepRowNode
       );
+    }
+
+    function renderActiveView() {
+      const displaySnap = getDisplaySnap();
+      if (!displaySnap?.hasData) return;
+      const prevFocusDesc = captureFocusDesc();
+      stepByTurn.clear();
+      if (Array.isArray(displaySnap.steps)) {
+        for (const s of displaySnap.steps) stepByTurn.set(s.turnNum, s);
+      }
+      if (activeCategoryFilter) {
+        const stillExists = Boolean(
+          displaySnap.contextBreakdown?.segments?.some((seg) => seg.key === activeCategoryFilter)
+        );
+        if (!stillExists) activeCategoryFilter = null;
+      }
+
+      $('model-badge').textContent = displaySnap.modelLabel || displaySnap.model || 'Model';
+
+      const hasLearnedHeadsUp = Boolean(headsUp?.isLearnedHeadsUpActive?.(displaySnap));
+      calmSummary?.renderSummaryCard?.(doc, displaySnap, hasLearnedHeadsUp, {
+        rootSnap: lastSnap,
+        activeAgentId: inspectedHelperId || 'main',
+        activeCategoryFilter,
+        hoveredSegKey,
+        hoveredSwarmModel,
+        workerPickerOpen,
+      });
+      headsUp?.renderHeadsUpBanner?.(doc, displaySnap);
+      changeNote?.renderChangeNote?.(doc, displaySnap);
+      renderFreshness();
+
+      reconcilingDom = true;
+      try {
+        renderChart(displaySnap.steps, displaySnap);
+        renderSteps(displaySnap.steps);
+      } finally {
+        reconcilingDom = false;
+      }
+
+      restoreFocusIfNeeded(prevFocusDesc);
+      syncActiveTooltip();
     }
 
     function applySnapshotRender(snap, nextConvId) {
@@ -1237,18 +1708,49 @@
         return;
       }
 
-      $('model-badge').textContent = snap.modelLabel || snap.model || 'Model';
+      if (inspectedHelperId) {
+        const helperStillPresent = Boolean(
+          snap.subagents?.items?.some((it) => it && it.id === inspectedHelperId)
+        );
+        if (!helperStillPresent) {
+          inspectedHelperId = null;
+          inspectedHelperSnap = null;
+        } else {
+          void loadInspectedHelper(inspectedHelperId);
+        }
+      }
 
-      const hasLearnedHeadsUp = Boolean(headsUp?.isLearnedHeadsUpActive?.(snap));
-      calmSummary?.renderSummaryCard?.(doc, snap, hasLearnedHeadsUp);
-      headsUp?.renderHeadsUpBanner?.(doc, snap);
-      changeNote?.renderChangeNote?.(doc, snap);
+      const displaySnap = getDisplaySnap();
+      stepByTurn.clear();
+      if (Array.isArray(displaySnap.steps)) {
+        for (const s of displaySnap.steps) stepByTurn.set(s.turnNum, s);
+      }
+      if (activeCategoryFilter) {
+        const stillExists = Boolean(
+          displaySnap.contextBreakdown?.segments?.some((seg) => seg.key === activeCategoryFilter)
+        );
+        if (!stillExists) activeCategoryFilter = null;
+      }
+
+      $('model-badge').textContent = displaySnap.modelLabel || displaySnap.model || 'Model';
+
+      const hasLearnedHeadsUp = Boolean(headsUp?.isLearnedHeadsUpActive?.(displaySnap));
+      calmSummary?.renderSummaryCard?.(doc, displaySnap, hasLearnedHeadsUp, {
+        rootSnap: snap,
+        activeAgentId: inspectedHelperId || 'main',
+        activeCategoryFilter,
+        hoveredSegKey,
+        hoveredSwarmModel,
+        workerPickerOpen,
+      });
+      headsUp?.renderHeadsUpBanner?.(doc, displaySnap);
+      changeNote?.renderChangeNote?.(doc, displaySnap);
       renderFreshness();
 
       reconcilingDom = true;
       try {
-        renderChart(snap.steps, snap);
-        renderSteps(snap.steps);
+        renderChart(displaySnap.steps, displaySnap);
+        renderSteps(displaySnap.steps);
       } finally {
         reconcilingDom = false;
       }
@@ -1274,7 +1776,8 @@
       const prevLastSnap = lastSnap;
 
       if (convSwitched) {
-        repliesOpen = true;
+        repliesOpen = false;
+        spikesOnly = false;
         showAllSteps = false;
         resetConversationState();
       }
@@ -1329,7 +1832,8 @@
         lastOk = 0;
         consecutiveErrors = 0;
         lastErr = '';
-        repliesOpen = true;
+        repliesOpen = false;
+        spikesOnly = false;
         showAllSteps = false;
         clearT(copyTimer);
         copyTimer = 0;
@@ -1461,6 +1965,13 @@
     }
 
     const convBtnEl = $('conv-id');
+    const ctxBarEl = $('ctx-bar');
+    const workerStripEl = $('worker-strip');
+    const workerPickerEl = $('worker-picker');
+    const inspectBackBtnEl = $('inspect-back-btn');
+    const stepsFilterChipEl = $('steps-filter-chip');
+    const stepsSpikesBtnEl = $('steps-spikes-btn');
+    const chartModeToggleEl = $('chart-mode-toggle');
     const chartWrapEl = $('chart-wrap');
     const repliesToggleEl = $('replies-toggle');
     const stepsToggleEl = $('steps-toggle');
@@ -1470,6 +1981,13 @@
     const tabBtnSettingsEl = $('tab-btn-settings');
 
     convBtnEl?.addEventListener('click', copyConvId);
+    ctxBarEl?.addEventListener('click', onCtxBarClick);
+    workerStripEl?.addEventListener('click', onWorkerStripClick);
+    workerPickerEl?.addEventListener('click', onWorkerPickerClick);
+    inspectBackBtnEl?.addEventListener('click', onInspectBackClick);
+    stepsFilterChipEl?.addEventListener('click', onStepsFilterChipClick);
+    stepsSpikesBtnEl?.addEventListener('click', onSpikesToggleClick);
+    chartModeToggleEl?.addEventListener('click', onChartModeClick);
     tabBtnContextEl?.addEventListener('click', onTabBtnContextClick);
     tabBtnHandoffEl?.addEventListener('click', onTabBtnHandoffClick);
     tabBtnUsageEl?.addEventListener('click', onTabBtnUsageClick);
@@ -1517,6 +2035,13 @@
       themeObserver = null;
 
       convBtnEl?.removeEventListener('click', copyConvId);
+      ctxBarEl?.removeEventListener('click', onCtxBarClick);
+      workerStripEl?.removeEventListener('click', onWorkerStripClick);
+      workerPickerEl?.removeEventListener('click', onWorkerPickerClick);
+      inspectBackBtnEl?.removeEventListener('click', onInspectBackClick);
+      stepsFilterChipEl?.removeEventListener('click', onStepsFilterChipClick);
+      stepsSpikesBtnEl?.removeEventListener('click', onSpikesToggleClick);
+      chartModeToggleEl?.removeEventListener('click', onChartModeClick);
       tabBtnContextEl?.removeEventListener('click', onTabBtnContextClick);
       tabBtnHandoffEl?.removeEventListener('click', onTabBtnHandoffClick);
       tabBtnUsageEl?.removeEventListener('click', onTabBtnUsageClick);

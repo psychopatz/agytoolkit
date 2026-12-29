@@ -523,9 +523,8 @@ test('integration: all 16 functional Phase 3 states (17 EXPERIENCE.md rows) via 
       assert.equal(tip.classList.contains('hidden'), true);
       assert.ok(doc.getElementById('memory-status-pill').textContent.startsWith('Warm ·'));
 
-      // State 16: Collapsed Recent replies + bar click auto-expands honoring prefers-reduced-motion
+      // State 16: Collapsed Recent replies by default + bar click auto-expands honoring prefers-reduced-motion
       const repliesToggle = doc.getElementById('replies-toggle');
-      repliesToggle.dispatchEvent(new dom.DomEvent('click', { bubbles: true }));
       assert.equal(doc.getElementById('steps-body').classList.contains('hidden'), true);
       dom.window.matchMedia = () => ({ matches: true });
       doc.querySelector('.bar-col[data-turn="1"]').dispatchEvent(new dom.DomEvent('click', { bubbles: true }));

@@ -19,6 +19,7 @@ const service = createMonitorService({
   getDefaultProjectId: () => app.config?.projectId,
   enableUpdateCheck: process.env.CONTEXT_MONITOR_DISABLE_UPDATE_CHECK !== '1',
   enableKeepAliveTimer: true,
+  enableEventPruning: true,
 });
 
 app.page('/', () => {

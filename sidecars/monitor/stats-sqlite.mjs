@@ -628,6 +628,172 @@ export function readConversationDatabase(dbPath, conversationId) {
 }
 
 /**
+ * Lightweight, strictly read-only speed reader querying ONLY `gen_metadata` in
+ * `conversations/<uuid>.db` (skips heavy `steps` blobs).
+ *
+ * @param {string} dbPath
+ * @returns {object|null}
+ */
+export function readConversationSpeedStats(dbPath) {
+  return openReadOnlySqlite(dbPath, (db) => {
+    let genRows;
+    try {
+      genRows = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(genRows) || genRows.length === 0) return null;
+
+    let totalCalls = 0;
+    let validSpeedSteps = 0;
+    let tpsSum = 0;
+    let ttftCount = 0;
+    let ttftSum = 0;
+    let latestTps = null;
+    let latestTtftSec = null;
+    let latestThinkingTokens = 0;
+    let latestResponseOutputTokens = 0;
+    let latestOutputTokens = 0;
+    const byStepIndex = {};
+
+    for (const gRow of genRows) {
+      const parsed = parseGeneratorMetadataBlob(gRow.data);
+      if (!parsed || !parsed.chat) continue;
+      const { chat } = parsed;
+      const usage = chat.usage;
+      const inputTokens = usage?.inputTokens || 0;
+      const cacheReadTokens = usage?.cacheReadTokens || 0;
+      const outputTokens = usage?.outputTokens || 0;
+      const thinkingTokens = usage?.thinkingTokens || 0;
+      const responseOutputTokens =
+        usage?.responseOutputTokens || Math.max(0, outputTokens - thinkingTokens);
+
+      if (inputTokens === 0 && outputTokens === 0 && cacheReadTokens === 0) {
+        continue;
+      }
+      totalCalls += 1;
+
+      const rawTtft = chat.ttftSec;
+      const rawStream = chat.streamingSec;
+      const ttftSec =
+        rawTtft !== null && Number.isFinite(rawTtft) && rawTtft >= 0 && rawTtft < 300
+          ? Number(rawTtft.toFixed(2))
+          : null;
+      const streamingSec =
+        rawStream !== null && Number.isFinite(rawStream) && rawStream >= MIN_VALID_SPEED_SEC && rawStream < 600
+          ? rawStream
+          : null;
+
+      let tps = null;
+      if (streamingSec !== null && outputTokens > 0) {
+        const computed = outputTokens / streamingSec;
+        if (Number.isFinite(computed) && computed > 0 && computed < 2000) {
+          tps = Number(computed.toFixed(1));
+        }
+      }
+
+      if (tps !== null) {
+        validSpeedSteps += 1;
+        tpsSum += tps;
+        latestTps = tps;
+      }
+      if (ttftSec !== null) {
+        ttftCount += 1;
+        ttftSum += ttftSec;
+        latestTtftSec = ttftSec;
+      }
+      latestOutputTokens = outputTokens;
+      latestThinkingTokens = thinkingTokens;
+      latestResponseOutputTokens = responseOutputTokens;
+
+      const stepInfo = {
+        tps,
+        ttftSec,
+        thinkingTokens,
+        responseOutputTokens,
+      };
+      if (Array.isArray(parsed.stepIndices)) {
+        for (const sIdx of parsed.stepIndices) {
+          if (Number.isInteger(sIdx) && sIdx >= 0) byStepIndex[sIdx] = stepInfo;
+        }
+      }
+      if (Number.isInteger(parsed.lastStepIndex) && parsed.lastStepIndex >= 0) {
+        byStepIndex[parsed.lastStepIndex] = stepInfo;
+      }
+    }
+
+    if (totalCalls === 0) return null;
+    return {
+      latestTps,
+      avgTps: validSpeedSteps > 0 ? Number((tpsSum / validSpeedSteps).toFixed(1)) : null,
+      latestTtftSec,
+      avgTtftSec: ttftCount > 0 ? Number((ttftSum / ttftCount).toFixed(2)) : null,
+      validSpeedSteps,
+      totalCalls,
+      latestOutputTokens,
+      latestThinkingTokens,
+      latestResponseOutputTokens,
+      byStepIndex,
+    };
+  });
+}
+
+/**
+ * Build a read-only `parentConversationId -> children[]` index from `conversation_summaries.db`.
+ * Fast (~0.6ms) and exposes live `agent_name` + `status` (running/idle) for orchestrator swarms.
+ *
+ * @param {string} summariesDbPath
+ * @returns {Map<string, Array<{ id: string, role: string, status: 'running'|'idle', isRunning: boolean, stepCount: number, nestingDepth: number, lastModifiedMs: number }>>}
+ */
+export function readConversationChildrenIndex(summariesDbPath) {
+  const index = openReadOnlySqlite(summariesDbPath, (db) => {
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, parent_conversation_id, agent_name, status,
+                step_count, nesting_depth, last_modified_time
+         FROM conversation_summaries
+         WHERE parent_conversation_id IS NOT NULL AND parent_conversation_id != ''`
+      )
+      .all();
+
+    const byParent = new Map();
+    for (const r of rows) {
+      const id = String(r.conversation_id || '').trim().toLowerCase();
+      const parentId = String(r.parent_conversation_id || '').trim().toLowerCase();
+      if (!id || !parentId || id === parentId) continue;
+      const rawStatus = String(r.status || '');
+      const isRunning = /RUNNING|GENERATING|PENDING|QUEUED/i.test(rawStatus);
+      const item = {
+        id,
+        role: String(r.agent_name || '').trim(),
+        status: isRunning ? 'running' : 'idle',
+        isRunning,
+        stepCount: Number(r.step_count) || 0,
+        nestingDepth: Number(r.nesting_depth) || 0,
+        lastModifiedMs: Date.parse(String(r.last_modified_time || '')) || 0,
+      };
+      let list = byParent.get(parentId);
+      if (!list) {
+        list = [];
+        byParent.set(parentId, list);
+      }
+      list.push(item);
+    }
+
+    for (const list of byParent.values()) {
+      list.sort(
+        (a, b) =>
+          (b.isRunning ? 1 : 0) - (a.isRunning ? 1 : 0) ||
+          (b.lastModifiedMs || 0) - (a.lastModifiedMs || 0)
+      );
+    }
+    return byParent;
+  });
+
+  return index || new Map();
+}
+
+/**
  * Find a readable transcript JSONL file inside `brain/<uuid>` as a fallback telemetry source.
  * @param {string} brainConvDir
  * @returns {string}

@@ -1721,3 +1721,182 @@ test('checkpoint precedence, anchored regexes, pendingCompaction edge cases, int
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('contextBreakdown attributes 6 buckets post-compaction, absorbs truncated tool returns, and reconciles exact currentContext', () => {
+  const dir = makeTempDir();
+  try {
+    const p = join(dir, 'breakdown.jsonl');
+    const subId = '12121212-3434-5656-7878-909090909090';
+    writeFileSync(
+      p,
+      [
+        { type: 'USER_INPUT', content: 'Please audit parser.mjs and run tests.' },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 25_000,
+          cache_read_tokens: 0,
+          output_tokens: 600,
+          content: 'Reading parser.mjs now.',
+          tool_calls: [{ name: 'read_file', args: { path: 'parser.mjs' } }],
+        },
+        {
+          type: 'GENERIC',
+          source: 'MODEL',
+          content: 'Showing lines 1-200 of 1600\n' + 'x'.repeat(2000),
+          truncated_fields: ['content'],
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 3,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 45_000,
+          cache_read_tokens: 25_000,
+          output_tokens: 800,
+          content: 'Spawning helper worker.',
+          tool_calls: [{ name: 'invoke_subagent', args: { Role: 'Inspector' } }],
+        },
+        {
+          type: 'GENERIC',
+          source: 'MODEL',
+          content: `Created the following subagent:\n{"conversationId":"${subId}"}`,
+        },
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `<SYSTEM_MESSAGE>sender=${subId} completed audit ` + 'y'.repeat(1600),
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 6,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 15_000,
+          cache_read_tokens: 70_000,
+          output_tokens: 500,
+          content: 'All done.',
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    );
+
+    const cache = new Map();
+    const snap1 = parseTranscriptIncremental(p, cache);
+    assert.ok(snap1.contextBreakdown);
+    assert.equal(snap1.contextBreakdown.totalTokens, 85_000);
+    assert.equal(snap1.contextBreakdown.contextWindow, 512_000);
+
+    const segMap1 = new Map(snap1.contextBreakdown.segments.map((s) => [s.key, s]));
+    const sum1 = snap1.contextBreakdown.segments.reduce((acc, s) => acc + s.tokens, 0);
+    assert.equal(sum1, snap1.currentContext);
+    assert.ok(segMap1.get('tool_results').tokens > 35_000, 'truncated tool return absorbs surplus delta');
+    assert.equal(segMap1.get('tool_results').topContributors[0].label, 'read_file');
+    assert.ok(segMap1.get('system_tools').tokens > 20_000);
+    assert.ok(segMap1.get('subagent').tokens > 5_000);
+    assert.ok(segMap1.get('assistant').tokens > 0);
+    assert.equal(segMap1.has('checkpoint'), false);
+    assert.ok(snap1.steps[1].categoryDeltas.tool_results > 0);
+    assert.ok(snap1.steps[2].categoryDeltas.subagent > 0);
+    assert.ok(snap1.steps[1].categoryBreakdown);
+    assert.equal(
+      Object.values(snap1.steps[1].categoryBreakdown).reduce((a, b) => a + b, 0),
+      snap1.steps[1].totalContext
+    );
+
+    // Compaction resets prior tool/assistant/subagent buckets and introduces Checkpoint segment
+    appendFileSync(
+      p,
+      [
+        {
+          type: 'CHECKPOINT',
+          source: 'SYSTEM',
+          input_tokens: 5_000,
+          cache_read_tokens: 80_000,
+          output_tokens: 8_000,
+          content: '# Resuming from a compaction\nSummary of prior steps.',
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 8,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 33_000,
+          cache_read_tokens: 0,
+          output_tokens: 400,
+          content: 'Continuing after compact.',
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    );
+
+    const snap2 = parseTranscriptIncremental(p, cache);
+    assert.equal(snap2.currentContext, 33_000);
+    const segMap2 = new Map(snap2.contextBreakdown.segments.map((s) => [s.key, s]));
+    const sum2 = snap2.contextBreakdown.segments.reduce((acc, s) => acc + s.tokens, 0);
+    assert.equal(sum2, 33_000);
+    assert.equal(segMap2.has('tool_results'), false);
+    assert.equal(segMap2.has('subagent'), false);
+    assert.ok(segMap2.get('checkpoint').tokens > 5_000);
+    assert.ok(segMap2.get('system_tools').tokens > 20_000);
+
+    // Helper summary carries live context window metrics, running status, and per-model/role breakdowns
+    const agg = aggregateSubagents(
+      [{ id: subId, role: 'Inspector', isRunning: true, status: 'running' }],
+      '99999999-9999-9999-9999-999999999999',
+      () => ({ status: 'found', path: p }),
+      new Map()
+    );
+    assert.equal(agg.summary.activeCount, 1);
+    assert.equal(agg.summary.items[0].isRunning, true);
+    assert.equal(agg.summary.items[0].shortModel, 'Neon XH');
+    assert.equal(agg.summary.items[0].currentContext, 33_000);
+    assert.equal(agg.summary.items[0].contextWindow, 512_000);
+    assert.equal(agg.summary.items[0].fillPct, 6.4);
+    assert.equal(agg.summary.models.length, 1);
+    assert.equal(agg.summary.models[0].shortLabel, 'Neon XH');
+    assert.equal(agg.summary.roles.length, 1);
+    assert.equal(agg.summary.roles[0].role, 'Inspector');
+
+    // Background task completion SYSTEM_MESSAGE (sender=<uuid>/task-251) routes to tool_results, NOT subagent
+    const pTask = join(dir, 'bg-task.jsonl');
+    writeFileSync(
+      pTask,
+      [
+        { type: 'USER_INPUT', content: 'Run tests in background.' },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 20_000,
+          cache_read_tokens: 0,
+          output_tokens: 300,
+          content: 'Running.',
+        },
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: '<SYSTEM_MESSAGE>\n[Message] sender=dcca485b-c198-4e55-bea1-157d72948d37/task-251 Task id "dcca485b-c198-4e55-bea1-157d72948d37/task-251" finished ' + 'z'.repeat(2000),
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 3,
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 8_000,
+          cache_read_tokens: 20_000,
+          output_tokens: 200,
+          content: 'Tests passed.',
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    );
+    const taskSnap = parseTranscriptIncremental(pTask);
+    const taskSegs = new Map(taskSnap.contextBreakdown.segments.map((s) => [s.key, s]));
+    assert.equal(taskSegs.has('subagent'), false, 'background task notice must not be counted as Subagent');
+    assert.ok(taskSegs.get('tool_results').tokens > 5_000);
+    assert.equal(taskSegs.get('tool_results').topContributors[0].label, 'background_task');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

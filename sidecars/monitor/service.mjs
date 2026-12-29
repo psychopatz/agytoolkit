@@ -7,6 +7,7 @@
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,10 @@ import { createGitDriftTracker, getGitDriftSignature } from './git-drift.mjs';
 import { createStatsController } from './stats-service.mjs';
 import { loadPricingCatalog } from './stats-aggregator.mjs';
 import { loadStatsPreferences, resolveStatsPaths } from './stats-scanner.mjs';
+import {
+  readConversationChildrenIndex,
+  readConversationSpeedStats,
+} from './stats-sqlite.mjs';
 import { createQuotaTracer } from './quota-trace.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -56,6 +61,55 @@ export const NO_CACHE = { 'Cache-Control': 'no-store' };
 const TITLE_RETRY_MS = 15_000;
 const MAX_TITLE_CACHE = 128;
 const HELPER_TRUNCATED_SYM = Symbol.for('contextMonitor.helperTruncated');
+export const DEFAULT_EVENTS_MAX_FILES = 500;
+const DEFAULT_EVENTS_PRUNE_INTERVAL_MS = 30 * 60 * 1000;
+
+/**
+ * Prune stale Antigravity sidecar event JSON files so `sidecar_data/.../events/`
+ * stays bounded instead of accumulating tens of thousands of files on disk.
+ * Keeps the newest `maxFiles` `.json` files (by timestamped filename order).
+ *
+ * @param {string} eventsDir
+ * @param {{ maxFiles?: number, fsPromises?: { readdir: Function, unlink: Function } }} [options]
+ * @returns {Promise<{ scanned: number, removed: number, kept: number, error?: string }>}
+ */
+export async function pruneSidecarEventsDir(eventsDir, options = {}) {
+  const dir = String(eventsDir || '').trim();
+  const maxFiles = Math.max(10, Math.floor(Number(options.maxFiles) || DEFAULT_EVENTS_MAX_FILES));
+  if (!dir) return { scanned: 0, removed: 0, kept: 0 };
+  const fsp = options.fsPromises || { readdir, unlink };
+
+  let entries;
+  try {
+    entries = await fsp.readdir(dir);
+  } catch (err) {
+    if (isMissingFsError(err)) return { scanned: 0, removed: 0, kept: 0 };
+    return { scanned: 0, removed: 0, kept: 0, error: err?.code || err?.message || 'readdir_failed' };
+  }
+
+  const jsonFiles = entries.filter((name) => typeof name === 'string' && name.endsWith('.json'));
+  if (jsonFiles.length <= maxFiles) {
+    return { scanned: jsonFiles.length, removed: 0, kept: jsonFiles.length };
+  }
+
+  // Event files are named YYYYMMDD_HHMMSS.mmm_<uuid>.json, so ascending lexicographic order is oldest-first.
+  jsonFiles.sort();
+  const toDelete = jsonFiles.slice(0, jsonFiles.length - maxFiles);
+  let removed = 0;
+  const BATCH = 64;
+  for (let i = 0; i < toDelete.length; i += BATCH) {
+    const slice = toDelete.slice(i, i + BATCH);
+    const results = await Promise.allSettled(slice.map((name) => fsp.unlink(join(dir, name))));
+    for (const r of results) {
+      if (r.status === 'fulfilled') removed += 1;
+    }
+  }
+  return {
+    scanned: jsonFiles.length,
+    removed,
+    kept: jsonFiles.length - removed,
+  };
+}
 
 export const STATIC_ROUTES = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
@@ -397,8 +451,116 @@ export function createMonitorService(options = {}) {
     keepAliveTimer.unref?.();
   }
 
+  let eventPruneInitTimer = null;
+  let eventPruneInterval = null;
+  if (options.enableEventPruning === true) {
+    const resolveEventsDir = () => {
+      if (options.eventsDir) return options.eventsDir;
+      const execDir =
+        options.executableDataDir !== undefined
+          ? options.executableDataDir
+          : process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      if (execDir) {
+        const cleanExec = resolve(execDir);
+        const base = basename(cleanExec);
+        if (base === 'data') return join(dirname(cleanExec), 'events');
+        if (base === 'monitor') return join(cleanExec, 'events');
+        return join(cleanExec, 'monitor', 'events');
+      }
+      const dirs = resolveAppDataDirs();
+      return dirs[0] ? join(dirs[0], 'sidecar_data', 'context-monitor', 'monitor', 'events') : '';
+    };
+    const runPrune = () => {
+      const targetDir = resolveEventsDir();
+      if (!targetDir) return;
+      void pruneSidecarEventsDir(targetDir, {
+        maxFiles: options.eventsMaxFiles ?? DEFAULT_EVENTS_MAX_FILES,
+        fsPromises: options.eventsFsPromises,
+      }).catch(() => {});
+    };
+    const initDelay = Math.max(0, Number(options.eventPruneInitialDelayMs) || 2000);
+    const intervalMs = Math.max(60_000, Number(options.eventPruneIntervalMs) || DEFAULT_EVENTS_PRUNE_INTERVAL_MS);
+    eventPruneInitTimer = setTimeout(runPrune, initDelay);
+    eventPruneInitTimer.unref?.();
+    eventPruneInterval = setInterval(runPrune, intervalMs);
+    eventPruneInterval.unref?.();
+  }
+
   const tailMetaCache = new Map(); // path -> { sig, meta }
   const seenMissSteps = new Map(); // convId -> lastSeenStepKey
+  const speedCache = new Map(); // dbPath -> { sig, stats }
+  const childrenIndexCache = new Map(); // dbPath -> { sig, index }
+
+  function dbFileSig(dbPath) {
+    if (!dbPath) return '';
+    try {
+      const st = statSync(dbPath);
+      let sig = `${st.size}:${Math.trunc(st.mtimeMs)}`;
+      try {
+        const wal = statSync(`${dbPath}-wal`);
+        if (wal.size > 0) sig += `|w:${wal.size}:${Math.trunc(wal.mtimeMs)}`;
+      } catch {
+        // No WAL file.
+      }
+      return sig;
+    } catch {
+      return '';
+    }
+  }
+
+  function getCachedSpeedStats(convId, appDataDirs) {
+    const cleanId = String(convId || '').trim().toLowerCase();
+    if (!cleanId) return null;
+    for (const appData of appDataDirs || []) {
+      const dbPath = join(appData, 'conversations', `${cleanId}.db`);
+      const sig = dbFileSig(dbPath);
+      if (!sig) continue;
+      const prev = speedCache.get(dbPath);
+      if (prev && prev.sig === sig) {
+        return prev.stats;
+      }
+      const stats = readConversationSpeedStats(dbPath);
+      speedCache.delete(dbPath);
+      speedCache.set(dbPath, { sig, stats });
+      if (speedCache.size > 32) {
+        speedCache.delete(speedCache.keys().next().value);
+      }
+      return stats;
+    }
+    return null;
+  }
+
+  function getCachedSqlChildren(parentId, appDataDirs) {
+    const cleanId = String(parentId || '').trim().toLowerCase();
+    if (!cleanId) return [];
+    const out = [];
+    const seen = new Set();
+    for (const appData of appDataDirs || []) {
+      const dbPath = join(appData, 'conversation_summaries.db');
+      const sig = dbFileSig(dbPath);
+      if (!sig) continue;
+      let entry = childrenIndexCache.get(dbPath);
+      if (!entry || entry.sig !== sig) {
+        const index = readConversationChildrenIndex(dbPath);
+        entry = { sig, index };
+        childrenIndexCache.delete(dbPath);
+        childrenIndexCache.set(dbPath, entry);
+        if (childrenIndexCache.size > 8) {
+          childrenIndexCache.delete(childrenIndexCache.keys().next().value);
+        }
+      }
+      const kids = entry.index.get(cleanId);
+      if (Array.isArray(kids)) {
+        for (const kid of kids) {
+          if (kid?.id && !seen.has(kid.id)) {
+            seen.add(kid.id);
+            out.push(kid);
+          }
+        }
+      }
+    }
+    return out;
+  }
 
   function getCachedTailMeta(transcriptPath, sig) {
     const prev = tailMetaCache.get(transcriptPath);
@@ -681,6 +843,8 @@ export function createMonitorService(options = {}) {
       }
       const found = [];
       let truncated = false;
+      const sqlChildren = getCachedSqlChildren(helperId, dirs);
+      for (const kid of sqlChildren) found.push(kid);
       for (const convDir of convDirs) {
         const helperItems = discoverDiskHelpers(convDir, {
           cache: diskHelperCache,
@@ -766,13 +930,52 @@ export function createMonitorService(options = {}) {
     const gitSig = getGitDriftSignature(gitDrift);
 
     const burnCurrency = resolveBurnCurrency();
-    const tracedSnap = publicSnap.hasData
-      ? quotaTracer.enrichSnapshot(convId, publicSnap, quota)
-      : publicSnap;
+    const rawSpeed = publicSnap.hasData ? getCachedSpeedStats(convId, dirs) : null;
+    let speedSummary = null;
+    let enrichedSnap = publicSnap;
+    if (rawSpeed) {
+      const { byStepIndex, ...speedMeta } = rawSpeed;
+      speedSummary = speedMeta;
+      if (byStepIndex && Array.isArray(publicSnap.steps)) {
+        let matchedAny = false;
+        const nextSteps = publicSnap.steps.map((s) => {
+          const info = byStepIndex[s.stepIndex];
+          if (!info) return s;
+          matchedAny = true;
+          return {
+            ...s,
+            tps: info.tps,
+            ttftSec: info.ttftSec,
+            thinkingTokens: info.thinkingTokens,
+            responseOutputTokens: info.responseOutputTokens,
+          };
+        });
+        if (matchedAny) {
+          const nextLatest =
+            publicSnap.latest && byStepIndex[publicSnap.latest.stepIndex]
+              ? {
+                  ...publicSnap.latest,
+                  tps: byStepIndex[publicSnap.latest.stepIndex].tps,
+                  ttftSec: byStepIndex[publicSnap.latest.stepIndex].ttftSec,
+                  thinkingTokens: byStepIndex[publicSnap.latest.stepIndex].thinkingTokens,
+                  responseOutputTokens: byStepIndex[publicSnap.latest.stepIndex].responseOutputTokens,
+                }
+              : publicSnap.latest;
+          enrichedSnap = { ...publicSnap, steps: nextSteps, latest: nextLatest };
+        }
+      }
+    }
+    const speedSig = speedSummary
+      ? `${speedSummary.latestTps ?? 'x'}:${speedSummary.avgTps ?? 'x'}:${speedSummary.latestTtftSec ?? 'x'}:${speedSummary.validSpeedSteps}`
+      : 'none';
+
+    const tracedSnap = enrichedSnap.hasData
+      ? quotaTracer.enrichSnapshot(convId, enrichedSnap, quota)
+      : enrichedSnap;
     const qbSig = tracedSnap.quotaBurn
       ? `${tracedSnap.quotaBurn.session5hPct}:${tracedSnap.quotaBurn.sessionWeeklyPct}:${tracedSnap.quotaBurn.fiveHCalibrated ? 1 : 0}:${tracedSnap.quotaBurn.weeklyCalibrated ? 1 : 0}`
       : 'none';
-    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${keepAliveSig}|${quotaSig}|${gitSig}|${burnCurrency.code}|${qbSig}`;
+    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${keepAliveSig}|${quotaSig}|${gitSig}|${burnCurrency.code}|${qbSig}|${speedSig}`;
     if (data?.etag && data.etag === etag) {
       return { unchanged: true, etag };
     }
@@ -783,6 +986,7 @@ export function createMonitorService(options = {}) {
       title,
       etag,
       subagents: sub.summary,
+      speed: speedSummary,
       compactionGuide,
       budget,
       keepAlive,
@@ -1352,6 +1556,14 @@ export function createMonitorService(options = {}) {
     if (keepAliveTimer) {
       clearInterval(keepAliveTimer);
       keepAliveTimer = null;
+    }
+    if (eventPruneInitTimer) {
+      clearTimeout(eventPruneInitTimer);
+      eventPruneInitTimer = null;
+    }
+    if (eventPruneInterval) {
+      clearInterval(eventPruneInterval);
+      eventPruneInterval = null;
     }
     for (const job of polishJobs.values()) {
       try {

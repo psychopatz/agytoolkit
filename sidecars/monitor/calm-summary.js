@@ -10,6 +10,39 @@
     fmtSignedExact,
   } = ui;
 
+  const SEGMENT_META = Object.freeze({
+    tool_results: {
+      label: 'Tool Results',
+      countLabel: 'Tool returns',
+      desc: 'File reads, command output, search results, and other tool returns since last compaction.',
+    },
+    assistant: {
+      label: 'Assistant',
+      countLabel: 'Model replies',
+      desc: 'Assistant responses, tool call arguments, and retained reasoning since last compaction.',
+    },
+    system_tools: {
+      label: 'System & Tools',
+      countLabel: 'System notices',
+      desc: 'System prompt, built-in & MCP tool schemas, skills, and workspace rules.',
+    },
+    subagent: {
+      label: 'Subagent',
+      countLabel: 'Subagent events',
+      desc: 'Subagent spawn returns, status checks, and swarm worker handbacks.',
+    },
+    user_input: {
+      label: 'User Input',
+      countLabel: 'User turns',
+      desc: 'Your prompts and attached media since last compaction.',
+    },
+    checkpoint: {
+      label: 'Checkpoint',
+      countLabel: 'Compactions',
+      desc: 'Compaction summary carrying earlier conversation history forward.',
+    },
+  });
+
   function setTextIfChanged(el, text) {
     if (el && el.textContent !== text) el.textContent = text;
   }
@@ -24,6 +57,43 @@
 
   function setHtmlIfChanged(el, html) {
     if (el && el.innerHTML !== html) el.innerHTML = html;
+  }
+
+  function setAttrIfChanged(el, name, value) {
+    if (!el) return;
+    if (value == null || value === '') {
+      if (el.hasAttribute(name)) el.removeAttribute(name);
+    } else if (el.getAttribute(name) !== String(value)) {
+      el.setAttribute(name, String(value));
+    }
+  }
+
+  function reconcileByAttr(parent, items, attrName, getKey, createFn, updateFn) {
+    if (!parent) return;
+    const existing = new Map();
+    const desired = new Set(items.map((it, idx) => String(getKey(it, idx))));
+    for (const child of Array.from(parent.children)) {
+      const key = child.getAttribute(attrName);
+      if (!key || !desired.has(key) || existing.has(key)) {
+        child.remove();
+      } else {
+        existing.set(key, child);
+      }
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const key = String(getKey(item, i));
+      let node = existing.get(key);
+      if (!node) {
+        node = createFn(item, i);
+        node.setAttribute(attrName, key);
+      }
+      updateFn(node, item, i);
+      const current = parent.children[i] || null;
+      if (current !== node) {
+        parent.insertBefore(node, current);
+      }
+    }
   }
 
   function resolveSpaceDelta(latest) {
@@ -45,7 +115,316 @@
     return { label: 'Plenty of room', cls: 'ok' };
   }
 
-  function renderSummaryCard(doc, snap, hasLearnedHeadsUpArg) {
+  function renderSegmentedBar(doc, barEl, trackEl, snap, opts = {}) {
+    if (!barEl) return;
+    const rawSegs = Array.isArray(snap?.contextBreakdown?.segments)
+      ? snap.contextBreakdown.segments.filter((s) => s && s.key && Number(s.tokens) > 0)
+      : [];
+
+    if (rawSegs.length === 0) {
+      setAttrIfChanged(barEl, 'data-segmented', '');
+      setAttrIfChanged(barEl, 'data-has-filter', '');
+      setAttrIfChanged(barEl, 'data-has-hover', '');
+      setAttrIfChanged(trackEl, 'data-pressure', '');
+      reconcileByAttr(barEl, [], 'data-seg-key', (s) => s.key, () => doc.createElement('button'), () => {});
+      return;
+    }
+
+    const activeFilter = opts.activeCategoryFilter || null;
+    const hoveredKey = opts.hoveredSegKey || null;
+    setAttrIfChanged(barEl, 'data-segmented', 'true');
+    setAttrIfChanged(barEl, 'data-has-filter', activeFilter ? 'true' : '');
+    setAttrIfChanged(barEl, 'data-has-hover', hoveredKey ? 'true' : '');
+    setAttrIfChanged(trackEl, 'data-pressure', '');
+
+    reconcileByAttr(
+      barEl,
+      rawSegs,
+      'data-seg-key',
+      (seg) => seg.key,
+      () => {
+        const btn = doc.createElement('button');
+        btn.setAttribute('type', 'button');
+        btn.dataset.tt = 'ctx-segment';
+        return btn;
+      },
+      (btn, seg) => {
+        const isSelected = Boolean(activeFilter && activeFilter === seg.key);
+        const isHovered = Boolean(hoveredKey && hoveredKey === seg.key);
+        const cls = `ctx-seg seg-${seg.key}${isSelected ? ' is-selected' : ''}${isHovered ? ' is-hovered' : ''}`;
+        setClassIfChanged(btn, cls);
+        setStyleIfChanged(btn, 'flexGrow', String(Math.max(1, Math.round(Number(seg.tokens) || 1))));
+        const label = seg.label || SEGMENT_META[seg.key]?.label || seg.key;
+        const pctChat = Number.isFinite(Number(seg.pctOfContext)) ? Number(seg.pctOfContext).toFixed(1) : '0.0';
+        const aria = `${label}: ${fmtGuideTokens(seg.tokens)} (${pctChat}% of chat)`;
+        setAttrIfChanged(btn, 'aria-label', aria);
+        setAttrIfChanged(btn, 'aria-pressed', isSelected ? 'true' : 'false');
+      }
+    );
+  }
+
+  function renderInspectBanner(doc, rootSnap, activeAgentId = 'main') {
+    const banner = doc?.getElementById('inspect-banner');
+    const textEl = doc?.getElementById('inspect-banner-text');
+    if (!banner || !textEl) return;
+    if (!activeAgentId || activeAgentId === 'main') {
+      banner.classList.add('hidden');
+      setTextIfChanged(textEl, '');
+      return;
+    }
+    const items = Array.isArray(rootSnap?.subagents?.items) ? rootSnap.subagents.items : [];
+    const idx = items.findIndex((it) => it && it.id === activeAgentId);
+    const it = idx >= 0 ? items[idx] : null;
+    const roleLabel = it?.role ? `${it.role} (W${idx + 1})` : `Worker W${idx >= 0 ? idx + 1 : '?'}`;
+    const modelPart = it?.modelLabel && it.modelLabel !== 'Pending' ? ` · ${it.modelLabel}` : '';
+    const statusPart = it?.isRunning ? ' · running' : '';
+    setTextIfChanged(textEl, `Inspecting ${roleLabel}${modelPart}${statusPart}`);
+    banner.classList.remove('hidden');
+  }
+
+  function renderWorkerStrip(doc, rootSnap, activeAgentId = 'main', workerPickerOpen = false) {
+    const strip = doc?.getElementById('worker-strip');
+    const picker = doc?.getElementById('worker-picker');
+    if (!strip) return;
+    const sub = rootSnap?.subagents;
+    const items = Array.isArray(sub?.items) ? sub.items : [];
+    const subCount = Math.floor(Number(sub?.count));
+    if (!Number.isFinite(subCount) || subCount <= 0 || items.length === 0) {
+      strip.classList.add('hidden');
+      reconcileByAttr(strip, [], 'data-agent-id', (x) => x.key, () => doc.createElement('button'), () => {});
+      if (picker) {
+        picker.classList.add('hidden');
+        reconcileByAttr(picker, [], 'data-agent-id', (x) => x.id, () => doc.createElement('button'), () => {});
+      }
+      renderInspectBanner(doc, rootSnap, 'main');
+      return;
+    }
+
+    strip.classList.remove('hidden');
+    const mainFill = Number.isFinite(Number(rootSnap.fillPct)) ? Number(rootSnap.fillPct) : 0;
+    const pills = [
+      {
+        key: 'main',
+        html: `Main ${mainFill.toFixed(1)}%`,
+        active: !activeAgentId || activeAgentId === 'main',
+        error: false,
+        tt: '',
+        workerId: '',
+      },
+    ];
+
+    const shown = items.slice(0, 4);
+    for (let i = 0; i < shown.length; i += 1) {
+      const it = shown[i];
+      if (!it || typeof it !== 'object' || !it.id) continue;
+      const pctNum = Number(it.fillPct);
+      const hasFill = Number.isFinite(pctNum) && pctNum > 0;
+      const pctStr = it.unreadable
+        ? '!'
+        : hasFill
+          ? `${pctNum >= 10 ? pctNum.toFixed(0) : pctNum.toFixed(1)}%`
+          : (Number(it.steps) || 0) > 0
+            ? fmtGuideTokens(it.currentContext || it.totalInput)
+            : '…';
+      const dot = it.isRunning ? '<span class="worker-dot" aria-hidden="true"></span>' : '';
+      pills.push({
+        key: it.id,
+        html: `${dot}W${i + 1} ${esc(pctStr)}`,
+        active: activeAgentId === it.id,
+        error: Boolean(it.unreadable),
+        tt: 'worker-pill',
+        workerId: it.id,
+      });
+    }
+
+    const overflow = Math.max(0, subCount - shown.length);
+    if (overflow > 0 || sub.truncated) {
+      pills.push({
+        key: '__more__',
+        html: `${workerPickerOpen ? 'Hide' : `+${overflow > 0 ? overflow : ''}${sub.truncated ? '+' : ''} more ▾`}`,
+        active: Boolean(workerPickerOpen),
+        error: false,
+        tt: 'helpers',
+        workerId: '',
+      });
+    }
+
+    reconcileByAttr(
+      strip,
+      pills,
+      'data-agent-id',
+      (p) => p.key,
+      () => {
+        const btn = doc.createElement('button');
+        btn.setAttribute('type', 'button');
+        btn.setAttribute('role', 'tab');
+        return btn;
+      },
+      (btn, p) => {
+        const cls = `worker-pill${p.active ? ' is-active' : ''}${p.error ? ' is-error' : ''}`;
+        setClassIfChanged(btn, cls);
+        setHtmlIfChanged(btn, p.html);
+        setAttrIfChanged(btn, 'aria-selected', p.active ? 'true' : 'false');
+        setAttrIfChanged(btn, 'data-tt', p.tt);
+        setAttrIfChanged(btn, 'data-worker-id', p.workerId);
+      }
+    );
+
+    if (picker) {
+      if (workerPickerOpen && items.length > 0) {
+        picker.classList.remove('hidden');
+        reconcileByAttr(
+          picker,
+          items,
+          'data-agent-id',
+          (it) => it.id,
+          () => {
+            const btn = doc.createElement('button');
+            btn.setAttribute('type', 'button');
+            btn.setAttribute('role', 'option');
+            return btn;
+          },
+          (btn, it, idx) => {
+            const isAct = activeAgentId === it.id;
+            setClassIfChanged(btn, `worker-picker-item${isAct ? ' is-active' : ''}`);
+            setAttrIfChanged(btn, 'aria-selected', isAct ? 'true' : 'false');
+            setAttrIfChanged(btn, 'data-tt', 'worker-pill');
+            setAttrIfChanged(btn, 'data-worker-id', it.id);
+            const dot = it.isRunning ? '<span class="worker-dot" aria-hidden="true"></span>' : '';
+            const roleText = it.role ? `${it.role} (W${idx + 1})` : `Worker W${idx + 1}`;
+            const modelTag = it.shortModel || it.modelLabel || 'Pending';
+            const fillNum = Number(it.fillPct);
+            const ctxPart =
+              Number(it.currentContext) > 0 && Number.isFinite(fillNum) && fillNum > 0
+                ? `${fmtGuideTokens(it.currentContext)} (${fillNum.toFixed(0)}%)`
+                : fmtGuideTokens(it.totalInput || 0);
+            const html =
+              `<span class="worker-picker-left">${dot}<span class="worker-picker-role">${esc(roleText)}</span>` +
+              `<span class="worker-picker-model">${esc(modelTag)}</span></span>` +
+              `<span class="worker-picker-right">${esc(ctxPart)}</span>`;
+            setHtmlIfChanged(btn, html);
+          }
+        );
+      } else {
+        picker.classList.add('hidden');
+      }
+    }
+
+    renderInspectBanner(doc, rootSnap, activeAgentId);
+  }
+
+  function renderSpeedStrip(doc, snap) {
+    const el = doc?.getElementById('speed-strip');
+    if (!el) return;
+    const sp = snap?.speed;
+    const hasTps = sp && typeof sp.latestTps === 'number' && Number.isFinite(sp.latestTps) && sp.latestTps > 0;
+    const hasTtft = sp && typeof sp.latestTtftSec === 'number' && Number.isFinite(sp.latestTtftSec);
+    if (!hasTps && !hasTtft) {
+      el.classList.add('hidden');
+      setHtmlIfChanged(el, '');
+      return;
+    }
+
+    const leftParts = [];
+    if (hasTps) {
+      const tpsCls = sp.latestTps < 12 ? 'error' : sp.latestTps < 25 ? 'warn' : 'ok';
+      const avgPart =
+        typeof sp.avgTps === 'number' && Number.isFinite(sp.avgTps) && sp.validSpeedSteps > 1
+          ? ` <span class="muted">(avg ${sp.avgTps.toFixed(0)})</span>`
+          : '';
+      leftParts.push(`<span class="speed-val ${tpsCls}">${sp.latestTps.toFixed(1)} tok/s</span>${avgPart}`);
+    }
+    if (hasTtft) {
+      const ttftCls = sp.latestTtftSec >= 15 ? 'error' : sp.latestTtftSec >= 8 ? 'warn' : '';
+      leftParts.push(`<span class="speed-val${ttftCls ? ` ${ttftCls}` : ''}">${sp.latestTtftSec.toFixed(1)}s first</span>`);
+    }
+
+    const rightParts = [];
+    const stepCost = fmtBurnCurrency(snap?.latest?.costUsd, snap?.burnCurrency);
+    const totalCost = fmtBurnCurrency(snap?.totals?.costUsd, snap?.burnCurrency);
+    if (stepCost) rightParts.push(`<span>${esc(stepCost)}/step</span>`);
+    if (totalCost) rightParts.push(`<span class="speed-val">${esc(totalCost)}</span>`);
+
+    const html =
+      `<span class="speed-left">${leftParts.join('<span class="muted">·</span>')}</span>` +
+      (rightParts.length ? `<span class="speed-right">${rightParts.join('<span class="muted">·</span>')}</span>` : '');
+    setHtmlIfChanged(el, html);
+    el.classList.remove('hidden');
+  }
+
+  function renderSwarmSection(doc, rootSnap, opts = {}) {
+    const section = doc?.getElementById('swarm-section');
+    const barEl = doc?.getElementById('swarm-model-bar');
+    const activePill = doc?.getElementById('swarm-active-pill');
+    const metaEl = doc?.getElementById('swarm-meta');
+    if (!section || !barEl) return;
+
+    const sub = rootSnap?.subagents;
+    const subCount = Math.floor(Number(sub?.count));
+    const models = Array.isArray(sub?.models) ? sub.models.filter((m) => m && (m.totalInput > 0 || m.count > 0)) : [];
+    if (!sub || !Number.isFinite(subCount) || subCount <= 0 || models.length === 0) {
+      section.classList.add('hidden');
+      setAttrIfChanged(barEl, 'data-has-hover', '');
+      reconcileByAttr(barEl, [], 'data-model-key', (m) => m.model, () => doc.createElement('button'), () => {});
+      return;
+    }
+
+    section.classList.remove('hidden');
+    const activeCount = Math.floor(Number(sub.activeCount)) || 0;
+    if (activePill) {
+      if (activeCount > 0) {
+        setTextIfChanged(activePill, `${activeCount} active`);
+        activePill.classList.remove('hidden');
+      } else {
+        setTextIfChanged(activePill, '');
+        activePill.classList.add('hidden');
+      }
+    }
+
+    if (metaEl) {
+      const parts = [
+        `${subCount}${sub.truncated ? '+' : ''} ${subCount === 1 && !sub.truncated ? 'worker' : 'workers'}`,
+        `${fmtGuideTokens(sub.totalInput)} in`,
+      ];
+      const swarmCost = fmtBurnCurrency(sub.costUsd, rootSnap?.burnCurrency);
+      if (swarmCost) parts.push(swarmCost);
+      setTextIfChanged(metaEl, parts.join(' · '));
+    }
+
+    const hoveredModel = opts.hoveredSwarmModel || null;
+    setAttrIfChanged(barEl, 'data-has-hover', hoveredModel ? 'true' : '');
+    const useCostWeight = models.every((m) => typeof m.costUsd === 'number' && m.costUsd > 0);
+
+    reconcileByAttr(
+      barEl,
+      models,
+      'data-model-key',
+      (m) => m.model,
+      () => {
+        const btn = doc.createElement('button');
+        btn.setAttribute('type', 'button');
+        btn.dataset.tt = 'swarm-model';
+        return btn;
+      },
+      (btn, m, idx) => {
+        const colorIdx = idx % 5;
+        const isHovered = Boolean(hoveredModel && hoveredModel === m.model);
+        setClassIfChanged(btn, `swarm-seg m-${colorIdx}${isHovered ? ' is-hovered' : ''}`);
+        const weight = useCostWeight
+          ? Math.max(1, Math.round(m.costUsd * 1000))
+          : Math.max(1, Math.round(m.totalInput || m.count));
+        setStyleIfChanged(btn, 'flexGrow', String(weight));
+        setAttrIfChanged(btn, 'data-color-idx', String(colorIdx));
+        setAttrIfChanged(
+          btn,
+          'aria-label',
+          `${m.modelLabel}: ${m.count} ${m.count === 1 ? 'worker' : 'workers'}, ${fmtGuideTokens(m.totalInput)} in`
+        );
+      }
+    );
+  }
+
+  function renderSummaryCard(doc, snap, hasLearnedHeadsUpArg, opts = {}) {
     if (!doc || !snap) return;
     const latest = snap.latest;
     if (!latest || typeof latest !== 'object') {
@@ -78,12 +457,14 @@
     setTextIfChanged(pillEl, status.label);
     setClassIfChanged(pillEl, `status-pill ${status.cls}`);
 
+    const pressure = rawFill >= 80 ? 'error' : rawFill >= 60 || hasLearnedHeadsUp ? 'warn' : '';
     const barEl = $('ctx-bar');
     setStyleIfChanged(barEl, 'width', `${Math.min(100, Math.max(fill, 1))}%`);
-    setClassIfChanged(
-      barEl,
-      `bar-fill${rawFill >= 80 ? ' error' : rawFill >= 60 || hasLearnedHeadsUp ? ' warn' : ''}`
-    );
+    setClassIfChanged(barEl, `bar-fill${pressure ? ` ${pressure}` : ''}`);
+    renderSegmentedBar(doc, barEl, $('ctx-bar-track'), snap, opts);
+    renderWorkerStrip(doc, opts.rootSnap || snap, opts.activeAgentId || 'main', Boolean(opts.workerPickerOpen));
+    renderSpeedStrip(doc, snap);
+    renderSwarmSection(doc, opts.rootSnap || snap, opts);
 
     const headroomEl = $('ctx-headroom');
     if (headroomEl) {
@@ -710,12 +1091,34 @@
         .join(sep);
       extra += `<div class="tt-note">Large results: ${esc(list)}</div>`;
     }
+    let breakdownRows = '';
+    if (s.categoryBreakdown && typeof s.categoryBreakdown === 'object') {
+      const entries = Object.entries(s.categoryBreakdown)
+        .filter(([, v]) => Number(v) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]));
+      const bdTotal = entries.reduce((acc, [, v]) => acc + Number(v), 0);
+      if (entries.length > 0 && bdTotal > 0) {
+        breakdownRows = entries
+          .map(([k, v]) => {
+            const label = SEGMENT_META[k]?.label || k;
+            const pct = ((Number(v) / bdTotal) * 100).toFixed(1);
+            return `<div class="tt-row"><span class="tt-k"><span class="seg-dot seg-${esc(k)}"></span>${esc(label)}</span><span class="tt-v">${esc(fmtGuideTokens(v))} (${pct}%)</span></div>`;
+          })
+          .join('');
+      }
+    }
+    const speedRow =
+      typeof s.tps === 'number' || typeof s.ttftSec === 'number'
+        ? `<div class="tt-row"><span class="tt-k">Speed / first token</span><span class="tt-v">${typeof s.tps === 'number' ? `${s.tps.toFixed(1)} tok/s` : '—'}${typeof s.ttftSec === 'number' ? ` · ${s.ttftSec.toFixed(1)}s` : ''}</span></div>`
+        : '';
     return `<div class="tt-head"><span>Reply #${s.turnNum}${compactNote}</span><span class="muted">${esc(clock)}</span></div>` +
       `<div class="tt-row"><span class="tt-k">Total chat size</span><span class="tt-v">${fmtExact(s.totalContext)}</span></div>` +
+      breakdownRows +
       `<div class="tt-row"><span class="tt-k"><span class="sub-dot reused"></span>Reused</span><span class="tt-v">${fmtExact(s.cacheReadTokens)} (${hit.toFixed(1)}%)</span></div>` +
       `<div class="tt-row"><span class="tt-k"><span class="sub-dot fresh"></span>New</span><span class="tt-v">${fmtExact(s.freshTokens)}</span></div>` +
       `<div class="tt-row"><span class="tt-k">Change</span><span class="tt-v">${fmtSignedExact(s.delta)}</span></div>` +
       `<div class="tt-row"><span class="tt-k">Reply output</span><span class="tt-v">${fmtExact(s.outputTokens)}</span></div>` +
+      speedRow +
       extra;
   }
 
@@ -778,12 +1181,163 @@
       `<div class="tt-note" style="border:0;margin:0;padding:0">${esc((s.tools || []).join(', '))}${s.toolsCount > (s.tools?.length || 0) ? ` (+${s.toolsCount - s.tools.length} more)` : ''}</div>`;
   }
 
-  function buildTooltipHtml(ttKey, { snap, step, doc } = {}) {
+  function buildCtxSegmentTooltip(snap, segKey, activeCategoryFilter = null) {
+    const segs = snap?.contextBreakdown?.segments;
+    if (!Array.isArray(segs) || !segKey) return '';
+    const seg = segs.find((s) => s.key === segKey);
+    if (!seg) return '';
+    const meta = SEGMENT_META[seg.key] || { label: seg.label || seg.key, countLabel: '', desc: '' };
+    const label = seg.label || meta.label;
+    const pctChat = Number.isFinite(Number(seg.pctOfContext)) ? Number(seg.pctOfContext).toFixed(1) : '0.0';
+    const pctWin = Number.isFinite(Number(seg.pctOfWindow)) ? Number(seg.pctOfWindow).toFixed(1) : '0.0';
+    const rows = [
+      `<div class="tt-head"><span class="tt-seg-title"><span class="seg-dot seg-${esc(seg.key)}"></span>${esc(label)}</span><span>${esc(fmtGuideTokens(seg.tokens))}</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Share of chat</span><span class="tt-v">${pctChat}% (${fmtExact(seg.tokens)})</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Share of window</span><span class="tt-v">${pctWin}%</span></div>`,
+    ];
+    if (meta.countLabel && Number(seg.count) > 0) {
+      rows.push(`<div class="tt-row"><span class="tt-k">${esc(meta.countLabel)}</span><span class="tt-v">${fmtExact(seg.count)}</span></div>`);
+    }
+    if (Array.isArray(seg.topContributors) && seg.topContributors.length > 0) {
+      const topHtml = seg.topContributors
+        .slice(0, 3)
+        .map((c) => {
+          const val = c.tokens != null ? fmtGuideTokens(c.tokens) : `${c.count}`;
+          return `<div class="tt-row"><span class="tt-k">${esc(c.label)}</span><span class="tt-v">${esc(val)}</span></div>`;
+        })
+        .join('');
+      rows.push(`<div class="tt-note" style="margin-bottom:3px">Top contributors:</div>${topHtml}`);
+    }
+    const filterHint =
+      activeCategoryFilter === seg.key
+        ? 'Filtered in Recent replies &amp; chart · click segment again to clear.'
+        : 'Click segment to filter Recent replies &amp; highlight chart spikes.';
+    rows.push(`<div class="tt-note">${esc(meta.desc)} ${filterHint}</div>`);
+    return rows.join('');
+  }
+
+  function buildWorkerPillTooltip(rootSnap, workerId, activeAgentId = 'main') {
+    const items = rootSnap?.subagents?.items;
+    if (!Array.isArray(items) || !workerId) return '';
+    const idx = items.findIndex((it) => it && it.id === workerId);
+    if (idx === -1) return '';
+    const it = items[idx];
+    const title = it.role ? `${it.role} (W${idx + 1})` : `Worker W${idx + 1} (${String(it.id).slice(0, 8)})`;
+    const rows = [
+      `<div class="tt-head"><span>${esc(title)}</span><span>${esc(it.modelLabel || 'Pending')}</span></div>`,
+    ];
+    if (it.unreadable) {
+      rows.push(`<div class="tt-row"><span class="tt-k">Status</span><span class="tt-v">Unreadable${it.errorCode ? ` (${esc(it.errorCode)})` : ''}</span></div>`);
+    } else if ((Number(it.steps) || 0) > 0) {
+      if (Number(it.currentContext) > 0 && Number(it.contextWindow) > 0) {
+        const fill = Number.isFinite(Number(it.fillPct)) ? Number(it.fillPct).toFixed(1) : '0.0';
+        rows.push(`<div class="tt-row"><span class="tt-k">Chat space</span><span class="tt-v">${esc(fmtGuideTokens(it.currentContext))} / ${esc(fmtGuideTokens(it.contextWindow))} (${fill}%)</span></div>`);
+      }
+      rows.push(`<div class="tt-row"><span class="tt-k">Total input</span><span class="tt-v">${esc(fmtGuideTokens(it.totalInput))} · ${(Number(it.cacheHitPct) || 0).toFixed(0)}% reused</span></div>`);
+      rows.push(`<div class="tt-row"><span class="tt-k">Replies / output</span><span class="tt-v">${it.steps} · ${esc(fmtGuideTokens(it.output))}</span></div>`);
+    } else {
+      rows.push('<div class="tt-row"><span class="tt-k">Status</span><span class="tt-v">Waiting for first reply</span></div>');
+    }
+    const hint =
+      activeAgentId === workerId
+        ? 'Currently inspecting this worker · click Main to return.'
+        : 'Click to inspect this worker\'s Chat space breakdown.';
+    rows.push(`<div class="tt-note">${hint}</div>`);
+    return rows.join('');
+  }
+
+  function buildSpeedSummaryTooltip(snap) {
+    const sp = snap?.speed;
+    if (!sp) return '';
+    const rows = [
+      `<div class="tt-head"><span>Model speed</span><span>${esc(snap.modelLabel || snap.model || 'Model')}</span></div>`,
+    ];
+    if (typeof sp.latestTps === 'number') {
+      rows.push(`<div class="tt-row"><span class="tt-k">Latest output speed</span><span class="tt-v">${sp.latestTps.toFixed(1)} tok/s</span></div>`);
+    }
+    if (typeof sp.avgTps === 'number') {
+      rows.push(`<div class="tt-row"><span class="tt-k">Average speed</span><span class="tt-v">${sp.avgTps.toFixed(1)} tok/s (${sp.validSpeedSteps}/${sp.totalCalls} steps)</span></div>`);
+    }
+    if (typeof sp.latestTtftSec === 'number') {
+      const avgTtft = typeof sp.avgTtftSec === 'number' ? ` (avg ${sp.avgTtftSec.toFixed(1)}s)` : '';
+      rows.push(`<div class="tt-row"><span class="tt-k">First token (TTFT)</span><span class="tt-v">${sp.latestTtftSec.toFixed(2)}s${avgTtft}</span></div>`);
+    }
+    if (sp.latestThinkingTokens > 0 || sp.latestResponseOutputTokens > 0) {
+      rows.push(
+        `<div class="tt-row"><span class="tt-k">Latest thinking / text</span><span class="tt-v">${fmtExact(sp.latestThinkingTokens)} / ${fmtExact(sp.latestResponseOutputTokens)}</span></div>`
+      );
+    }
+    const stepCost = fmtBurnCurrency(snap?.latest?.costUsd, snap?.burnCurrency);
+    const totalCost = fmtBurnCurrency(snap?.totals?.costUsd, snap?.burnCurrency);
+    if (stepCost || totalCost) {
+      rows.push(
+        `<div class="tt-row"><span class="tt-k">API est. (step / total)</span><span class="tt-v">${esc(stepCost || '—')} / ${esc(totalCost || '—')}</span></div>`
+      );
+    }
+    rows.push('<div class="tt-note">Read directly from Antigravity\'s local generation timing metadata (cached per WAL update).</div>');
+    return rows.join('');
+  }
+
+  function buildSwarmOverviewTooltip(rootSnap) {
+    const sub = rootSnap?.subagents;
+    if (!sub || !(sub.count > 0)) return '';
+    const rows = [
+      `<div class="tt-head"><span>Swarm &amp; Subagents (${sub.count}${sub.truncated ? '+' : ''})</span><span>${fmtGuideTokens(sub.totalInput)} in</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Active / total replies</span><span class="tt-v">${sub.activeCount || 0} active · ${fmtExact(sub.steps)} replies</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Cache reuse / output</span><span class="tt-v">${(Number(sub.cacheHitPct) || 0).toFixed(1)}% · ${fmtGuideTokens(sub.output)} out</span></div>`,
+    ];
+    const swarmCost = fmtBurnCurrency(sub.costUsd, rootSnap?.burnCurrency);
+    const mainCost = fmtBurnCurrency(rootSnap?.totals?.costUsd, rootSnap?.burnCurrency);
+    if (swarmCost || mainCost) {
+      rows.push(`<div class="tt-row"><span class="tt-k">Est. cost (Swarm vs Main)</span><span class="tt-v">${esc(swarmCost || '—')} vs ${esc(mainCost || '—')}</span></div>`);
+    }
+    if (Array.isArray(sub.roles) && sub.roles.length > 0) {
+      const roleHtml = sub.roles
+        .slice(0, 5)
+        .map((r) => {
+          const rCost = fmtBurnCurrency(r.costUsd, rootSnap?.burnCurrency);
+          const right = `${r.count}× · ${fmtGuideTokens(r.totalInput)}${rCost ? ` · ${rCost}` : ''}`;
+          return `<div class="tt-row"><span class="tt-k">${esc(r.role)}</span><span class="tt-v">${esc(right)}</span></div>`;
+        })
+        .join('');
+      rows.push(`<div class="tt-note" style="margin-bottom:3px">By role:</div>${roleHtml}`);
+    }
+    rows.push('<div class="tt-note">Hover any segment of the Swarm bar to see per-model consumption, or click a worker pill above to inspect it.</div>');
+    return rows.join('');
+  }
+
+  function buildSwarmModelTooltip(rootSnap, modelKey, colorIdx = 0) {
+    const models = rootSnap?.subagents?.models;
+    if (!Array.isArray(models) || !modelKey) return '';
+    const m = models.find((x) => x && x.model === modelKey);
+    if (!m) return '';
+    const costStr = fmtBurnCurrency(m.costUsd, rootSnap?.burnCurrency);
+    const sharePart =
+      m.pctOfCost != null ? `${m.pctOfCost.toFixed(1)}% of swarm cost` : `${(m.pctOfInput || 0).toFixed(1)}% of swarm input`;
+    const rows = [
+      `<div class="tt-head"><span class="tt-seg-title"><span class="seg-dot m-${Number(colorIdx) % 5}"></span>${esc(m.modelLabel)}</span><span>${m.count}×</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Swarm share</span><span class="tt-v">${esc(sharePart)}</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Input / output</span><span class="tt-v">${esc(fmtGuideTokens(m.totalInput))} / ${esc(fmtGuideTokens(m.output))}</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Cache reuse / peak ctx</span><span class="tt-v">${(Number(m.cacheHitPct) || 0).toFixed(1)}% · ${esc(fmtGuideTokens(m.maxContext))}</span></div>`,
+      `<div class="tt-row"><span class="tt-k">Replies${m.activeCount > 0 ? ' (active)' : ''}</span><span class="tt-v">${fmtExact(m.steps)}${m.activeCount > 0 ? ` (${m.activeCount} running)` : ''}</span></div>`,
+    ];
+    if (costStr) {
+      rows.push(`<div class="tt-row"><span class="tt-k">Est. API cost</span><span class="tt-v">${esc(costStr)}</span></div>`);
+    }
+    return rows.join('');
+  }
+
+  function buildTooltipHtml(ttKey, { snap, rootSnap, step, doc, segKey, workerId, modelKey, colorIdx, activeCategoryFilter, activeAgentId } = {}) {
     if (!ttKey) return '';
     if (ttKey === 'ctx-limit') return buildCtxLimitTooltip(snap);
+    if (ttKey === 'ctx-segment') return buildCtxSegmentTooltip(snap, segKey, activeCategoryFilter);
+    if (ttKey === 'speed-summary') return buildSpeedSummaryTooltip(snap);
+    if (ttKey === 'swarm-overview') return buildSwarmOverviewTooltip(rootSnap || snap);
+    if (ttKey === 'swarm-model') return buildSwarmModelTooltip(rootSnap || snap, modelKey, colorIdx);
+    if (ttKey === 'worker-pill') return buildWorkerPillTooltip(rootSnap || snap, workerId, activeAgentId);
     if (ttKey === 'fast-memory') return buildFastMemoryTooltip(snap, doc);
     if (ttKey === 'media-summary') return buildMediaSummaryTooltip(snap);
-    if (ttKey === 'helpers') return buildHelpersTooltip(snap);
+    if (ttKey === 'helpers') return buildHelpersTooltip(rootSnap || snap);
     if (ttKey === 'bar') return buildStepChartTooltip(step);
     if (ttKey === 'hit') return buildHitBadgeTooltip(step, snap);
     if (ttKey === 'media') return buildMediaTooltip(step);
@@ -793,8 +1347,12 @@
   }
 
   globalThis.__ContextMonitorCalmSummary = {
+    SEGMENT_META,
     resolveCtxStatus,
     renderSummaryCard,
+    renderWorkerStrip,
+    renderSpeedStrip,
+    renderSwarmSection,
     renderFreshness,
     formatStepDelta,
     formatHitBadge,
@@ -803,6 +1361,11 @@
     buildStepChips,
     buildTooltipHtml,
     buildCtxLimitTooltip,
+    buildCtxSegmentTooltip,
+    buildSpeedSummaryTooltip,
+    buildSwarmOverviewTooltip,
+    buildSwarmModelTooltip,
+    buildWorkerPillTooltip,
     buildFastMemoryTooltip,
     buildMediaSummaryTooltip,
     buildHelpersTooltip,

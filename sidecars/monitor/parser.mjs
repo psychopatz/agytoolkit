@@ -64,7 +64,22 @@ const MANAGE_SUBAGENTS_PREFIX_RE = /^You have \d+ active subagent\(s\):\s*/i;
 const SWARM_HEADER_RE =
   /^(?:(?:Swarm|Team|Worker)\b[^\r\n]*:|(?:Added|Created|Spawned|Active|Current)\s+(?:the\s+following\s+)?(?:\d+\s+)?(?:swarm|team|worker)s?\b)/i;
 const SWARM_TOOL_NAME_RE = /swarm|team|worker/i;
+const SUBAGENT_TOOL_NAME_RE = /^(?:invoke_subagent|manage_subagents|send_message)$/i;
+const BG_TASK_SYSMSG_RE = /sender=[^\s\]]+\/task-\d+|Task id\s+"[^"]+\/task-\d+"/i;
+const SUBAGENT_SYSMSG_RE = /sender=|subagent|worker|swarm/i;
 const READ_OR_CMD_PREFIX_RE = /^(?:Showing lines \d+-\d+ of \d+|Command exited with code |Command output:)/;
+
+const CONTEXT_SEGMENT_DEFS = Object.freeze([
+  { key: 'tool_results', label: 'Tool Results' },
+  { key: 'assistant', label: 'Assistant' },
+  { key: 'system_tools', label: 'System & Tools' },
+  { key: 'subagent', label: 'Subagent' },
+  { key: 'user_input', label: 'User Input' },
+  { key: 'checkpoint', label: 'Checkpoint' },
+]);
+const MEDIA_TOKEN_ESTIMATE = 1200;
+const TRUNCATED_TOOL_BONUS_TOKENS = 2000;
+const TRUNCATED_SUBAGENT_BONUS_TOKENS = 1500;
 
 const TOOL_SIGNATURES = [
   [/^Showing lines \d+-\d+ of \d+/, 'read_file'],
@@ -626,6 +641,51 @@ export function advancePlannerCompactionState(state, obj) {
   };
 }
 
+function createPendingBreakdown() {
+  return {
+    toolBytes: 0,
+    toolByName: new Map(),
+    toolReturns: 0,
+    truncatedToolCount: 0,
+    subBytes: 0,
+    subEvents: 0,
+    truncatedSubCount: 0,
+    userBytes: 0,
+    userMedia: 0,
+    userTurns: 0,
+    sysBytes: 0,
+    sysMsgs: 0,
+    assistantBytes: 0,
+    truncatedAssistant: false,
+  };
+}
+
+function createBreakdownState() {
+  return {
+    initialized: false,
+    sysBaseline: 0,
+    buckets: {
+      tool_results: 0,
+      assistant: 0,
+      system_tools: 0,
+      subagent: 0,
+      user_input: 0,
+      checkpoint: 0,
+    },
+    toolTokensByName: new Map(),
+    counts: {
+      toolReturns: 0,
+      assistantSteps: 0,
+      subagentEvents: 0,
+      userTurns: 0,
+      userMedia: 0,
+      compactions: 0,
+      systemMessages: 0,
+    },
+    pending: createPendingBreakdown(),
+  };
+}
+
 function createParserState() {
   return {
     steps: [],
@@ -660,6 +720,277 @@ function createParserState() {
     interveningModels: [],
     isBrowserHelper: false,
     compactionEvents: [],
+    breakdown: createBreakdownState(),
+  };
+}
+
+function addToolAttribution(breakdown, pending, awardedTokens) {
+  if (!(awardedTokens > 0)) return;
+  if (pending.toolByName.size === 0) return;
+  let totalWeight = 0;
+  for (const w of pending.toolByName.values()) totalWeight += w;
+  if (totalWeight <= 0) return;
+  for (const [name, w] of pending.toolByName.entries()) {
+    const share = awardedTokens * (w / totalWeight);
+    breakdown.toolTokensByName.set(name, (breakdown.toolTokensByName.get(name) || 0) + share);
+  }
+}
+
+function attributeContextStepDelta(state, step, obj) {
+  const bd = state.breakdown;
+  const pending = bd.pending;
+  const tot = step.totalContext;
+  const stepDeltas = {};
+
+  if (tot > 0) {
+    if (!bd.initialized) {
+      bd.initialized = true;
+      const uEst = Math.min(tot, Math.round(pending.userBytes / 4) + pending.userMedia * MEDIA_TOKEN_ESTIMATE);
+      const sEst = Math.max(0, tot - uEst);
+      bd.sysBaseline = sEst;
+      bd.buckets.system_tools = sEst;
+      bd.buckets.user_input = uEst;
+      bd.counts.userTurns += pending.userTurns;
+      bd.counts.userMedia += pending.userMedia;
+      bd.counts.systemMessages += pending.sysMsgs;
+      if (sEst > 0) stepDeltas.system_tools = Math.round(sEst);
+      if (uEst > 0) stepDeltas.user_input = Math.round(uEst);
+    } else if (step.compacted) {
+      bd.buckets = {
+        tool_results: 0,
+        assistant: 0,
+        system_tools: 0,
+        subagent: 0,
+        user_input: 0,
+        checkpoint: 0,
+      };
+      bd.toolTokensByName.clear();
+      bd.counts = {
+        toolReturns: 0,
+        assistantSteps: 0,
+        subagentEvents: 0,
+        userTurns: pending.userTurns,
+        userMedia: pending.userMedia,
+        compactions: state.compactions,
+        systemMessages: pending.sysMsgs,
+      };
+      const sysPart = Math.min(tot, bd.sysBaseline || Math.round(tot * 0.6));
+      const rem = Math.max(0, tot - sysPart);
+      const userPart = Math.min(rem, Math.round(pending.userBytes / 4) + pending.userMedia * MEDIA_TOKEN_ESTIMATE);
+      const cpPart = Math.max(0, rem - userPart);
+      bd.buckets.system_tools = sysPart;
+      bd.buckets.user_input = userPart;
+      bd.buckets.checkpoint = cpPart;
+      if (sysPart > 0) stepDeltas.system_tools = Math.round(sysPart);
+      if (userPart > 0) stepDeltas.user_input = Math.round(userPart);
+      if (cpPart > 0) stepDeltas.checkpoint = Math.round(cpPart);
+    } else {
+      const delta = step.delta;
+      bd.counts.toolReturns += pending.toolReturns;
+      bd.counts.subagentEvents += pending.subEvents;
+      bd.counts.userTurns += pending.userTurns;
+      bd.counts.userMedia += pending.userMedia;
+      bd.counts.systemMessages += pending.sysMsgs;
+      if (pending.assistantBytes > 0) bd.counts.assistantSteps += 1;
+
+      if (delta > 0) {
+        const rawAssist = Math.max(0, Math.round(pending.assistantBytes / 4));
+        const aEst = pending.truncatedAssistant ? Math.max(rawAssist, 1200) : rawAssist;
+        const uEst = Math.round(pending.userBytes / 4) + pending.userMedia * MEDIA_TOKEN_ESTIMATE;
+        const sysEst = Math.round(pending.sysBytes / 4);
+        const rawTool = Math.round(pending.toolBytes / 4);
+        const rawSub = Math.round(pending.subBytes / 4);
+        const tEst = rawTool + pending.truncatedToolCount * TRUNCATED_TOOL_BONUS_TOKENS;
+        const subEst = rawSub + pending.truncatedSubCount * TRUNCATED_SUBAGENT_BONUS_TOKENS;
+
+        const add = {
+          tool_results: 0,
+          assistant: 0,
+          system_tools: 0,
+          subagent: 0,
+          user_input: 0,
+        };
+
+        const sumEst = aEst + uEst + sysEst + tEst + subEst;
+        if (sumEst > 0) {
+          const hasTrunc = pending.truncatedToolCount > 0 || pending.truncatedSubCount > 0;
+          const rawNonTrunc =
+            aEst +
+            uEst +
+            sysEst +
+            (pending.truncatedToolCount > 0 ? 0 : rawTool) +
+            (pending.truncatedSubCount > 0 ? 0 : rawSub);
+
+          if (hasTrunc && delta > rawNonTrunc) {
+            const fixedScale = rawNonTrunc > delta ? delta / rawNonTrunc : 1;
+            add.assistant = aEst * fixedScale;
+            add.user_input = uEst * fixedScale;
+            add.system_tools = sysEst * fixedScale;
+            if (pending.truncatedToolCount === 0) add.tool_results = rawTool * fixedScale;
+            if (pending.truncatedSubCount === 0) add.subagent = rawSub * fixedScale;
+            const surplus = Math.max(0, delta - rawNonTrunc * fixedScale);
+            const tWeight = pending.truncatedToolCount > 0 ? tEst : 0;
+            const sWeight = pending.truncatedSubCount > 0 ? subEst : 0;
+            const wSum = tWeight + sWeight || 1;
+            add.tool_results += surplus * (tWeight / wSum);
+            add.subagent += surplus * (sWeight / wSum);
+          } else {
+            add.assistant = delta * (aEst / sumEst);
+            add.user_input = delta * (uEst / sumEst);
+            add.system_tools = delta * (sysEst / sumEst);
+            add.tool_results = delta * (tEst / sumEst);
+            add.subagent = delta * (subEst / sumEst);
+          }
+        } else {
+          add.assistant = delta;
+        }
+
+        for (const [k, v] of Object.entries(add)) {
+          if (v > 0) {
+            bd.buckets[k] += v;
+            const r = Math.round(v);
+            if (r > 0) stepDeltas[k] = r;
+          }
+        }
+        addToolAttribution(bd, pending, add.tool_results);
+      } else if (delta < 0) {
+        const curSum = Object.values(bd.buckets).reduce((acc, v) => acc + v, 0);
+        if (curSum > 0) {
+          const ratio = Math.max(0, tot / curSum);
+          for (const k of Object.keys(bd.buckets)) {
+            bd.buckets[k] *= ratio;
+          }
+          for (const [name, val] of bd.toolTokensByName.entries()) {
+            bd.toolTokensByName.set(name, val * ratio);
+          }
+        }
+      }
+    }
+  }
+
+  const contentBytes = typeof obj?.content === 'string' ? Buffer.byteLength(obj.content, 'utf8') : 0;
+  let tcBytes = 0;
+  if (Array.isArray(obj?.tool_calls) && obj.tool_calls.length > 0) {
+    try {
+      tcBytes = Buffer.byteLength(JSON.stringify(obj.tool_calls), 'utf8');
+    } catch {
+      tcBytes = 0;
+    }
+  }
+  const thinkBytes = typeof obj?.thinking === 'string' ? Buffer.byteLength(obj.thinking, 'utf8') : 0;
+  const truncFields = Array.isArray(obj?.truncated_fields) ? obj.truncated_fields : [];
+  const nextPending = createPendingBreakdown();
+  nextPending.assistantBytes = contentBytes + tcBytes + Math.round(thinkBytes * 0.2);
+  nextPending.truncatedAssistant =
+    truncFields.includes('content') || truncFields.includes('tool_calls');
+  bd.pending = nextPending;
+
+  return stepDeltas;
+}
+
+function snapshotStepBreakdown(state, totalContext) {
+  if (!state.breakdown?.initialized || !(totalContext > 0)) return null;
+  const bd = state.breakdown;
+  const rawTotal = Object.values(bd.buckets).reduce((acc, v) => acc + (v > 0 ? v : 0), 0);
+  if (!(rawTotal > 0)) return null;
+
+  const scale = totalContext / rawTotal;
+  const out = {};
+  let sum = 0;
+  let largestKey = '';
+  let largestVal = 0;
+
+  for (const def of CONTEXT_SEGMENT_DEFS) {
+    const rawVal = Math.max(0, Number(bd.buckets[def.key]) || 0);
+    const tok = Math.round(rawVal * scale);
+    if (tok <= 0) continue;
+    out[def.key] = tok;
+    sum += tok;
+    if (tok > largestVal) {
+      largestVal = tok;
+      largestKey = def.key;
+    }
+  }
+  if (!largestKey) return null;
+  const drift = totalContext - sum;
+  if (drift !== 0) {
+    out[largestKey] = Math.max(1, out[largestKey] + drift);
+  }
+  return out;
+}
+
+function buildContextBreakdown(state, currentContext, contextWindow) {
+  if (!state.breakdown?.initialized || !(currentContext > 0)) return null;
+  const bd = state.breakdown;
+  const rawTotal = Object.values(bd.buckets).reduce((acc, v) => acc + (v > 0 ? v : 0), 0);
+  if (!(rawTotal > 0)) return null;
+
+  const scale = currentContext / rawTotal;
+  const items = [];
+  let sumRounded = 0;
+
+  for (const def of CONTEXT_SEGMENT_DEFS) {
+    const rawVal = Math.max(0, Number(bd.buckets[def.key]) || 0);
+    const tokens = Math.round(rawVal * scale);
+    if (tokens <= 0) continue;
+    sumRounded += tokens;
+    items.push({ key: def.key, label: def.label, tokens });
+  }
+
+  if (items.length === 0) return null;
+
+  // Reconcile rounding drift so visible segments sum to exact currentContext.
+  items.sort((a, b) => b.tokens - a.tokens);
+  const drift = currentContext - sumRounded;
+  if (drift !== 0) {
+    items[0].tokens = Math.max(1, items[0].tokens + drift);
+  }
+
+  const topTools = [...bd.toolTokensByName.entries()]
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([name, val]) => ({ label: name, tokens: Math.max(1, Math.round(val * scale)) }));
+
+  const segments = items.map((it) => {
+    const pctOfContext = Math.round((it.tokens / currentContext) * 1000) / 10;
+    const pctOfWindow =
+      contextWindow > 0 ? Math.round((it.tokens / contextWindow) * 1000) / 10 : 0;
+    let count = 0;
+    let topContributors = [];
+    if (it.key === 'tool_results') {
+      count = bd.counts.toolReturns;
+      topContributors = topTools;
+    } else if (it.key === 'assistant') {
+      count = bd.counts.assistantSteps;
+    } else if (it.key === 'subagent') {
+      count = bd.counts.subagentEvents;
+    } else if (it.key === 'user_input') {
+      count = bd.counts.userTurns;
+      if (bd.counts.userMedia > 0) {
+        topContributors = [{ label: `${bd.counts.userMedia} media`, count: bd.counts.userMedia }];
+      }
+    } else if (it.key === 'checkpoint') {
+      count = Math.max(1, bd.counts.compactions || state.compactions);
+    } else if (it.key === 'system_tools') {
+      count = bd.counts.systemMessages;
+    }
+    return {
+      key: it.key,
+      label: it.label,
+      tokens: it.tokens,
+      pctOfContext,
+      pctOfWindow,
+      count,
+      ...(topContributors.length > 0 ? { topContributors } : {}),
+    };
+  });
+
+  return {
+    totalTokens: currentContext,
+    contextWindow,
+    basis: 'delta_attributed',
+    segments,
   };
 }
 
@@ -766,6 +1097,34 @@ function processLine(state, line) {
     }
     state.pendingKeepAlive = isKeepAliveInput(obj);
     collectMedia(state, obj.media);
+    const userText = typeof obj.content === 'string' ? obj.content : typeof obj.text === 'string' ? obj.text : '';
+    state.breakdown.pending.userBytes += userText ? Buffer.byteLength(userText, 'utf8') : 0;
+    state.breakdown.pending.userMedia += Array.isArray(obj.media) ? obj.media.length : 0;
+    state.breakdown.pending.userTurns += 1;
+    return;
+  }
+
+  if (obj.type === 'SYSTEM_MESSAGE') {
+    const contentStr = typeof obj.content === 'string' ? obj.content : '';
+    const bytes = contentStr ? Buffer.byteLength(contentStr, 'utf8') : 0;
+    const isTrunc = Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content');
+    if (BG_TASK_SYSMSG_RE.test(contentStr)) {
+      state.breakdown.pending.toolBytes += bytes;
+      state.breakdown.pending.toolReturns += 1;
+      if (isTrunc) state.breakdown.pending.truncatedToolCount += 1;
+      const toolWeight = Math.max(1, bytes) + (isTrunc ? TRUNCATED_TOOL_BONUS_TOKENS * 4 : 0);
+      state.breakdown.pending.toolByName.set(
+        'background_task',
+        (state.breakdown.pending.toolByName.get('background_task') || 0) + toolWeight
+      );
+    } else if (SUBAGENT_SYSMSG_RE.test(contentStr)) {
+      state.breakdown.pending.subBytes += bytes;
+      state.breakdown.pending.subEvents += 1;
+      if (isTrunc) state.breakdown.pending.truncatedSubCount += 1;
+    } else {
+      state.breakdown.pending.sysBytes += bytes;
+      state.breakdown.pending.sysMsgs += 1;
+    }
     return;
   }
 
@@ -804,6 +1163,34 @@ function processLine(state, line) {
           ambiguous
             ? { tool, bytes, ambiguous, parallelCount, candidates }
             : { tool, bytes, ambiguous }
+        );
+      }
+
+      const isTrunc = Array.isArray(obj.truncated_fields) && obj.truncated_fields.includes('content');
+      const isSubagentReturn =
+        SUBAGENT_CREATED_PREFIX_RE.test(strippedBody) ||
+        MANAGE_SUBAGENTS_PREFIX_RE.test(strippedBody) ||
+        SWARM_HEADER_RE.test(strippedBody) ||
+        (tool && (SUBAGENT_TOOL_NAME_RE.test(tool) || SWARM_TOOL_NAME_RE.test(tool))) ||
+        (explicitTool && (SUBAGENT_TOOL_NAME_RE.test(explicitTool) || SWARM_TOOL_NAME_RE.test(explicitTool))) ||
+        (ambiguous &&
+          Array.isArray(candidates) &&
+          candidates.length > 0 &&
+          candidates.every((c) => SUBAGENT_TOOL_NAME_RE.test(c) || SWARM_TOOL_NAME_RE.test(c)));
+
+      if (isSubagentReturn) {
+        state.breakdown.pending.subBytes += bytes;
+        state.breakdown.pending.subEvents += 1;
+        if (isTrunc) state.breakdown.pending.truncatedSubCount += 1;
+      } else {
+        state.breakdown.pending.toolBytes += bytes;
+        state.breakdown.pending.toolReturns += 1;
+        if (isTrunc) state.breakdown.pending.truncatedToolCount += 1;
+        const toolKey = tool || (ambiguous ? 'parallel actions' : 'tool_return');
+        const toolWeight = Math.max(1, bytes) + (isTrunc ? TRUNCATED_TOOL_BONUS_TOKENS * 4 : 0);
+        state.breakdown.pending.toolByName.set(
+          toolKey,
+          (state.breakdown.pending.toolByName.get(toolKey) || 0) + toolWeight
         );
       }
 
@@ -873,6 +1260,9 @@ function processLine(state, line) {
       state.hasPricedSteps = true;
     }
 
+    const categoryDeltas = attributeContextStepDelta(state, step, obj);
+    const categoryBreakdown = snapshotStepBreakdown(state, step.totalContext);
+
     state.steps.push({
       stepIndex,
       turnNum,
@@ -907,6 +1297,8 @@ function processLine(state, line) {
       incomingBytes,
       mediaCount: stepMediaCount,
       mediaTypes: stepMediaTypes,
+      categoryDeltas,
+      ...(categoryBreakdown ? { categoryBreakdown } : {}),
     });
 
     state.totalFreshInput += step.fresh;
@@ -960,6 +1352,8 @@ function buildSnapshot(state) {
   const estStepsLeft =
     avgStepDelta && avgStepDelta > 0 ? Math.floor(remainingTokens / avgStepDelta) : null;
 
+  const contextBreakdown = buildContextBreakdown(state, currentContext, modelMeta.contextWindow);
+
   return {
     hasData: steps.length > 0,
     model: state.latestModel,
@@ -972,6 +1366,7 @@ function buildSnapshot(state) {
     remainingTokens,
     avgStepDelta,
     estStepsLeft,
+    contextBreakdown,
     latest,
     userTurns: state.userTurns,
     modelSteps: steps.length,
@@ -1361,13 +1756,33 @@ export function discoverDiskHelpers(convDir, options = {}) {
 }
 
 /**
+ * Compact display label for model pills / swarm model bars.
+ * @param {string} modelLabel
+ * @returns {string}
+ */
+export function formatShortModelLabel(modelLabel) {
+  const s = String(modelLabel || '').trim();
+  if (!s) return 'Unknown';
+  return s
+    .replace(/^Gemini\s+4\s+/i, '')
+    .replace(/^Gemini\s+/i, '')
+    .replace(/^Claude\s+/i, 'Claude ')
+    .replace(/\bX-High\b/i, 'XH')
+    .replace(/\bExtra High\b/i, 'XH')
+    .replace(/\bMedium\b/i, 'Med')
+    .replace(/\bHigh\b/i, 'Hi')
+    .replace(/\bLow\b/i, 'Lo')
+    .trim();
+}
+
+/**
  * Recursively parse and aggregate reachable subagents and swarm/team workers via bounded BFS.
  *
- * @param {Array<{id: string, role?: string}>} subagentEntries
+ * @param {Array<{id: string, role?: string, status?: string, isRunning?: boolean, lastModifiedMs?: number}>} subagentEntries
  * @param {string} parentConvId
  * @param {(convId: string) => string|object|null} findTranscriptPath
  * @param {Map<string, object>} [cacheMap]
- * @param {{ maxHelpers?: number, discoverHelpers?: (convId: string, transcriptPath: string|null) => Array<{id: string, role?: string}>, parentTranscriptPath?: string|null }} [options]
+ * @param {{ maxHelpers?: number, discoverHelpers?: (convId: string, transcriptPath: string|null) => Array<{id: string, role?: string, status?: string, isRunning?: boolean, lastModifiedMs?: number}>, parentTranscriptPath?: string|null }} [options]
  * @returns {{ sigPart: string, summary: object|null }}
  */
 export function aggregateSubagents(
@@ -1392,11 +1807,20 @@ export function aggregateSubagents(
     const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
     if (!id || !ID_RE.test(id)) return;
     const role = typeof entry?.role === 'string' ? entry.role.trim() : '';
+    const isRunning = Boolean(entry?.isRunning || entry?.status === 'running');
+    const lastModifiedMs = Number(entry?.lastModifiedMs) || 0;
 
     if (visited.has(id)) {
       const existing = queuedNodeById.get(id);
-      if (existing && !existing.role && role) {
-        existing.role = role;
+      if (existing) {
+        if (!existing.role && role) existing.role = role;
+        if (isRunning) {
+          existing.isRunning = true;
+          existing.status = 'running';
+        }
+        if (lastModifiedMs > existing.lastModifiedMs) {
+          existing.lastModifiedMs = lastModifiedMs;
+        }
       }
       return;
     }
@@ -1407,7 +1831,13 @@ export function aggregateSubagents(
     }
 
     visited.add(id);
-    const node = { id, role };
+    const node = {
+      id,
+      role,
+      status: isRunning ? 'running' : 'idle',
+      isRunning,
+      lastModifiedMs,
+    };
     queue.push(node);
     queuedNodeById.set(id, node);
   };
@@ -1435,8 +1865,13 @@ export function aggregateSubagents(
   let freshInput = 0;
   let output = 0;
   let steps = 0;
+  let totalBilledEq = 0;
+  let totalCostUsd = 0;
+  let hasPricedWorkers = false;
   const sigTokens = [];
   const items = [];
+  const modelMap = new Map();
+  const roleMap = new Map();
 
   for (let i = 0; i < queue.length; i += 1) {
     const node = queue[i];
@@ -1461,40 +1896,145 @@ export function aggregateSubagents(
       items.push({
         id: node.id,
         role: node.role,
+        status: node.status,
+        isRunning: node.isRunning,
+        lastModifiedMs: node.lastModifiedMs,
+        model: '',
         modelLabel: 'Unreadable',
+        shortModel: 'Unreadable',
         unreadable: true,
         errorCode,
         steps: 0,
         totalInput: 0,
         cacheHitPct: 0,
         output: 0,
+        costUsd: null,
+        billedEqTokens: 0,
+        currentContext: 0,
+        contextWindow: 0,
+        fillPct: 0,
       });
     } else if (snap && snap.hasData) {
       sigToken = snap.sig;
+      const wCost = typeof snap.totals.costUsd === 'number' ? snap.totals.costUsd : null;
+      const wBilled = Number(snap.totals.billedEqTokens) || 0;
+      const latestMs = snap.latest?.createdAt ? Date.parse(snap.latest.createdAt) || 0 : 0;
+      const effModMs = Math.max(node.lastModifiedMs || 0, latestMs);
+
       totalInput += snap.totals.totalInput;
       cacheRead += snap.totals.cacheRead;
       freshInput += snap.totals.freshInput;
       output += snap.totals.output;
       steps += snap.modelSteps;
+      totalBilledEq += wBilled;
+      if (wCost !== null) {
+        totalCostUsd += wCost;
+        hasPricedWorkers = true;
+      }
+
+      const mKey = snap.model || snap.modelLabel || 'unknown';
+      const mLabel = snap.modelLabel || formatModelName(mKey);
+      const shortModel = formatShortModelLabel(mLabel);
+      let mEntry = modelMap.get(mKey);
+      if (!mEntry) {
+        mEntry = {
+          model: mKey,
+          modelLabel: mLabel,
+          shortLabel: shortModel,
+          count: 0,
+          activeCount: 0,
+          totalInput: 0,
+          cacheRead: 0,
+          freshInput: 0,
+          output: 0,
+          steps: 0,
+          billedEqTokens: 0,
+          costUsd: 0,
+          hasPriced: false,
+          maxContext: 0,
+        };
+        modelMap.set(mKey, mEntry);
+      }
+      mEntry.count += 1;
+      if (node.isRunning) mEntry.activeCount += 1;
+      mEntry.totalInput += snap.totals.totalInput;
+      mEntry.cacheRead += snap.totals.cacheRead;
+      mEntry.freshInput += snap.totals.freshInput;
+      mEntry.output += snap.totals.output;
+      mEntry.steps += snap.modelSteps;
+      mEntry.billedEqTokens += wBilled;
+      if (wCost !== null) {
+        mEntry.costUsd += wCost;
+        mEntry.hasPriced = true;
+      }
+      if (snap.currentContext > mEntry.maxContext) mEntry.maxContext = snap.currentContext;
+
+      const rKey = (node.role || 'helper').toLowerCase();
+      let rEntry = roleMap.get(rKey);
+      if (!rEntry) {
+        rEntry = {
+          role: node.role || 'Helper',
+          count: 0,
+          activeCount: 0,
+          models: new Set(),
+          totalInput: 0,
+          output: 0,
+          costUsd: 0,
+          hasPriced: false,
+          maxContext: 0,
+        };
+        roleMap.set(rKey, rEntry);
+      }
+      rEntry.count += 1;
+      if (node.isRunning) rEntry.activeCount += 1;
+      rEntry.models.add(shortModel);
+      rEntry.totalInput += snap.totals.totalInput;
+      rEntry.output += snap.totals.output;
+      if (wCost !== null) {
+        rEntry.costUsd += wCost;
+        rEntry.hasPriced = true;
+      }
+      if (snap.currentContext > rEntry.maxContext) rEntry.maxContext = snap.currentContext;
+
       items.push({
         id: node.id,
         role: node.role,
-        modelLabel: snap.modelLabel,
+        status: node.status,
+        isRunning: node.isRunning,
+        lastModifiedMs: effModMs,
+        model: snap.model,
+        modelLabel: mLabel,
+        shortModel,
         steps: snap.modelSteps,
         totalInput: snap.totals.totalInput,
         cacheHitPct: snap.totals.sessionCacheHitPct,
         output: snap.totals.output,
+        costUsd: wCost,
+        billedEqTokens: wBilled,
+        currentContext: snap.currentContext,
+        contextWindow: snap.contextWindow,
+        fillPct: snap.fillPct,
       });
     } else {
       sigToken = snap?.sig || 'pending';
       items.push({
         id: node.id,
         role: node.role,
+        status: node.status,
+        isRunning: node.isRunning,
+        lastModifiedMs: node.lastModifiedMs,
+        model: '',
         modelLabel: 'Pending',
+        shortModel: 'Pending',
         steps: 0,
         totalInput: 0,
         cacheHitPct: 0,
         output: 0,
+        costUsd: null,
+        billedEqTokens: 0,
+        currentContext: 0,
+        contextWindow: 0,
+        fillPct: 0,
       });
     }
     sigTokens.push(sigToken);
@@ -1514,14 +2054,59 @@ export function aggregateSubagents(
   }
 
   const sigParts = [];
+  let activeCount = 0;
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     const node = queuedNodeById.get(item.id);
-    if (node && node.role && !item.role) {
-      item.role = node.role;
+    if (node) {
+      if (node.role && !item.role) item.role = node.role;
+      if (node.isRunning && !item.isRunning) {
+        item.isRunning = true;
+        item.status = 'running';
+      }
     }
-    sigParts.push(`${item.id}:${sigTokens[i]}:${encodeURIComponent(item.role || '')}`);
+    if (item.isRunning) activeCount += 1;
+    sigParts.push(
+      `${item.id}:${sigTokens[i]}:${encodeURIComponent(item.role || '')}:${item.isRunning ? 1 : 0}`
+    );
   }
+
+  const models = [...modelMap.values()]
+    .map((m) => ({
+      model: m.model,
+      modelLabel: m.modelLabel,
+      shortLabel: m.shortLabel,
+      count: m.count,
+      activeCount: m.activeCount,
+      totalInput: m.totalInput,
+      cacheRead: m.cacheRead,
+      freshInput: m.freshInput,
+      output: m.output,
+      steps: m.steps,
+      cacheHitPct: m.totalInput > 0 ? Math.round((m.cacheRead / m.totalInput) * 1000) / 10 : 0,
+      billedEqTokens: m.billedEqTokens,
+      costUsd: m.hasPriced ? Math.round(m.costUsd * 1_000_000) / 1_000_000 : null,
+      maxContext: m.maxContext,
+      pctOfInput: totalInput > 0 ? Math.round((m.totalInput / totalInput) * 1000) / 10 : 0,
+      pctOfCost:
+        hasPricedWorkers && totalCostUsd > 0 && m.hasPriced
+          ? Math.round((m.costUsd / totalCostUsd) * 1000) / 10
+          : null,
+    }))
+    .sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0) || b.totalInput - a.totalInput);
+
+  const roles = [...roleMap.values()]
+    .map((r) => ({
+      role: r.role,
+      count: r.count,
+      activeCount: r.activeCount,
+      models: [...r.models].slice(0, 4),
+      totalInput: r.totalInput,
+      output: r.output,
+      costUsd: r.hasPriced ? Math.round(r.costUsd * 1_000_000) / 1_000_000 : null,
+      maxContext: r.maxContext,
+    }))
+    .sort((a, b) => b.activeCount - a.activeCount || b.totalInput - a.totalInput);
 
   const cacheHitPct = totalInput > 0 ? Math.round((cacheRead / totalInput) * 1000) / 10 : 0;
   const sigPart = `${sigParts.join(',')}${truncated ? '|truncated' : ''}`;
@@ -1530,13 +2115,18 @@ export function aggregateSubagents(
     sigPart,
     summary: {
       count: items.length,
+      activeCount,
       totalInput,
       cacheRead,
       freshInput,
       output,
       steps,
       cacheHitPct,
+      billedEqTokens: totalBilledEq,
+      costUsd: hasPricedWorkers ? Math.round(totalCostUsd * 1_000_000) / 1_000_000 : null,
       truncated,
+      models,
+      roles,
       items,
     },
   };

@@ -167,13 +167,20 @@
             </div>
             <span id="ctx-status-pill" class="status-pill ok">Plenty of room</span>
           </div>
-          <div class="bar-track" aria-label="Full context window usage">
+          <div id="inspect-banner" class="inspect-banner hidden">
+            <span id="inspect-banner-text" class="inspect-banner-text"></span>
+            <button id="inspect-back-btn" class="inspect-back-btn" type="button">Back to Main</button>
+          </div>
+          <div id="worker-strip" class="worker-strip hidden" role="tablist" aria-label="Active agents"></div>
+          <div id="worker-picker" class="worker-picker hidden" role="listbox" aria-label="All swarm workers"></div>
+          <div id="ctx-bar-track" class="bar-track" aria-label="Full context window usage">
             <div id="ctx-bar" class="bar-fill" style="width: 0%"></div>
           </div>
           <div class="hero-sub-row">
             <span id="ctx-headroom"></span>
             <span id="ctx-window-pct" class="mono"></span>
           </div>
+          <button id="speed-strip" class="speed-strip hidden" type="button" data-tt="speed-summary"></button>
 
           <div class="memory-divider"></div>
 
@@ -199,6 +206,20 @@
               </div>
             </div>
           </div>
+
+          <div id="swarm-section" class="swarm-section hidden">
+            <div class="memory-divider"></div>
+            <div class="swarm-head">
+              <button id="swarm-trigger" class="swarm-trigger" type="button" data-tt="swarm-overview">
+                <span class="plain-label">Swarm &amp; models</span>
+                <span id="swarm-active-pill" class="status-pill ok hidden"></span>
+              </button>
+              <span id="swarm-meta" class="small muted mono"></span>
+            </div>
+            <div id="swarm-model-track" class="swarm-model-track" aria-label="Swarm consumption by model">
+              <div id="swarm-model-bar" class="swarm-model-bar"></div>
+            </div>
+          </div>
         </section>
 
         <!-- Conditional "Why it changed" Note -->
@@ -211,9 +232,15 @@
         <section class="card chart-card">
           <div class="card-head">
             <span class="plain-label">How the chat grew</span>
-            <div class="legend-inline">
-              <span class="leg-item"><span class="swatch reused"></span>Reused</span>
-              <span class="leg-item"><span class="swatch fresh"></span>New</span>
+            <div class="chart-head-right">
+              <div id="chart-legend" class="legend-inline">
+                <span class="leg-item"><span class="swatch reused"></span>Reused</span>
+                <span class="leg-item"><span class="swatch fresh"></span>New</span>
+              </div>
+              <div id="chart-mode-toggle" class="chart-mode-toggle hidden" role="group" aria-label="Chart breakdown mode">
+                <button id="chart-mode-breakdown" class="chart-mode-btn is-active" type="button" data-chart-mode="breakdown" aria-pressed="true">Breakdown</button>
+                <button id="chart-mode-cache" class="chart-mode-btn" type="button" data-chart-mode="cache" aria-pressed="false">Cache</button>
+              </div>
             </div>
           </div>
           <div class="chart-stage">
@@ -276,10 +303,16 @@
         <!-- Recent Replies -->
         <section class="card steps-card">
           <div class="card-head steps-card-head">
-            <span class="plain-label">Recent replies <span id="replies-meta" class="replies-meta muted"></span></span>
-            <button id="replies-toggle" class="steps-toggle-btn" type="button" aria-expanded="true" aria-controls="steps-body">Hide</button>
+            <div class="steps-head-left">
+              <span class="plain-label">Recent replies <span id="replies-meta" class="replies-meta muted"></span></span>
+              <button id="steps-filter-chip" class="steps-filter-chip hidden" type="button" title="Click to clear category filter"></button>
+            </div>
+            <div class="steps-head-actions">
+              <button id="steps-spikes-btn" class="steps-spikes-btn hidden" type="button" aria-pressed="false" title="Show only notable replies (>= 5k growth, compactions, switches, or cold misses)">Spikes</button>
+              <button id="replies-toggle" class="steps-toggle-btn" type="button" aria-expanded="false" aria-controls="steps-body">Show</button>
+            </div>
           </div>
-          <div id="steps-body" class="steps-body">
+          <div id="steps-body" class="steps-body hidden">
             <div id="steps-list" class="steps-list"></div>
             <button id="steps-toggle" class="steps-toggle-btn steps-more-btn hidden" type="button"></button>
           </div>
