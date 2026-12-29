@@ -71,5 +71,9 @@ app.api('/api/handoff/polish/cancel', (data) => service.handleHandoffPolishCance
 app.api('/api/update', () => service.handleUpdateStatus(), 'GET');
 app.api('/api/update/apply', () => service.handleUpdateApply(), 'POST');
 app.api('/api/update/dismiss', (data) => service.handleUpdateDismiss(data), 'POST');
+app.api('/api/storage-health', () => service.handleStorageHealthGet(false), 'GET');
+app.api('/api/storage-health/prune-events', () => service.handleStoragePruneEvents(), 'POST');
+app.api('/api/watchdog/cancel', (data) => service.handleWatchdogCancel(data), 'POST');
+app.api('/api/rescue/anchor', (data) => service.handleCompactionRescueAnchor(data), 'POST');
 
 app.run();

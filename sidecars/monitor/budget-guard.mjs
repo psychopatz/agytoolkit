@@ -57,6 +57,10 @@ export const MIN_HEARTBEAT_SEC = 60;
 export const MAX_HEARTBEAT_SEC = 300;
 export const MIN_HEARTBEAT_CHAINS = 1;
 export const MAX_HEARTBEAT_CHAINS = 10;
+export const MIN_STALL_THRESHOLD_SEC = 45;
+export const MAX_STALL_THRESHOLD_SEC = 900;
+export const MIN_SWARM_BUDGET_USD = 2;
+export const MAX_SWARM_BUDGET_USD = 200;
 export const CACHE_KEEP_ALIVE_PREFIX = '[Context Monitor Cache Keep-Alive]';
 export const SHORT_KEEP_ALIVE_PREFIX = '[ka]';
 export const DEFAULT_KEEP_ALIVE_PROMPT =
@@ -103,6 +107,14 @@ export const DEFAULT_BUDGET_CONFIG = Object.freeze({
   staleMinTokens: 150_000,
   staleHeliumIdleSec: 180,
   staleDefaultIdleSec: 1800,
+  stallWatchdog: true,
+  stallThresholdSec: 180,
+  loopDetector: true,
+  swarmGuard: true,
+  swarmFlagshipAlert: true,
+  swarmBudgetUsd: 15,
+  quotaRunway: true,
+  compactionRescue: true,
   warnSound: DEFAULT_LINUX_WARN_SOUND,
   capSound: DEFAULT_LINUX_CAP_SOUND,
   cacheMissSound: DEFAULT_CACHE_MISS_SOUND,
@@ -323,6 +335,46 @@ export function normalizeBudgetConfig(raw = {}, options = {}) {
         DEFAULT_BUDGET_CONFIG.staleDefaultIdleSec
       )
     ),
+    stallWatchdog:
+      src.stallWatchdog !== undefined
+        ? Boolean(src.stallWatchdog)
+        : DEFAULT_BUDGET_CONFIG.stallWatchdog,
+    stallThresholdSec: Math.round(
+      clampNumber(
+        src.stallThresholdSec,
+        MIN_STALL_THRESHOLD_SEC,
+        MAX_STALL_THRESHOLD_SEC,
+        DEFAULT_BUDGET_CONFIG.stallThresholdSec
+      )
+    ),
+    loopDetector:
+      src.loopDetector !== undefined
+        ? Boolean(src.loopDetector)
+        : DEFAULT_BUDGET_CONFIG.loopDetector,
+    swarmGuard:
+      src.swarmGuard !== undefined
+        ? Boolean(src.swarmGuard)
+        : DEFAULT_BUDGET_CONFIG.swarmGuard,
+    swarmFlagshipAlert:
+      src.swarmFlagshipAlert !== undefined
+        ? Boolean(src.swarmFlagshipAlert)
+        : DEFAULT_BUDGET_CONFIG.swarmFlagshipAlert,
+    swarmBudgetUsd: Math.round(
+      clampNumber(
+        src.swarmBudgetUsd,
+        MIN_SWARM_BUDGET_USD,
+        MAX_SWARM_BUDGET_USD,
+        DEFAULT_BUDGET_CONFIG.swarmBudgetUsd
+      )
+    ),
+    quotaRunway:
+      src.quotaRunway !== undefined
+        ? Boolean(src.quotaRunway)
+        : DEFAULT_BUDGET_CONFIG.quotaRunway,
+    compactionRescue:
+      src.compactionRescue !== undefined
+        ? Boolean(src.compactionRescue)
+        : DEFAULT_BUDGET_CONFIG.compactionRescue,
     warnSound,
     capSound,
     cacheMissSound,
@@ -384,6 +436,14 @@ export function getBudgetSignature(cfg) {
     cfg.staleMinTokens ?? DEFAULT_BUDGET_CONFIG.staleMinTokens,
     cfg.staleHeliumIdleSec ?? DEFAULT_BUDGET_CONFIG.staleHeliumIdleSec,
     cfg.staleDefaultIdleSec ?? DEFAULT_BUDGET_CONFIG.staleDefaultIdleSec,
+    cfg.stallWatchdog !== false ? 1 : 0,
+    cfg.stallThresholdSec ?? DEFAULT_BUDGET_CONFIG.stallThresholdSec,
+    cfg.loopDetector !== false ? 1 : 0,
+    cfg.swarmGuard !== false ? 1 : 0,
+    cfg.swarmFlagshipAlert !== false ? 1 : 0,
+    cfg.swarmBudgetUsd ?? DEFAULT_BUDGET_CONFIG.swarmBudgetUsd,
+    cfg.quotaRunway !== false ? 1 : 0,
+    cfg.compactionRescue !== false ? 1 : 0,
   ].join(':');
 }
 

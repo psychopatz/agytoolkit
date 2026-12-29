@@ -7,7 +7,7 @@
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
-import { readdir, unlink } from 'node:fs/promises';
+import { lstat, readdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,7 @@ import {
 } from './budget-guard.mjs';
 import { createLsClient, getQuotaSignature, uriToLocalPath } from './ls-rpc.mjs';
 import {
+  buildCompactionAnchor,
   buildInstantLocalHandoff,
   buildSmartHandoffRequest,
   copyTextToClipboard,
@@ -49,7 +50,7 @@ import { createStatsController } from './stats-service.mjs';
 import { loadPricingCatalog } from './stats-aggregator.mjs';
 import { loadStatsPreferences, resolveStatsPaths } from './stats-scanner.mjs';
 import {
-  readConversationChildrenIndex,
+  readConversationLiveIndex,
   readConversationSpeedStats,
 } from './stats-sqlite.mjs';
 import { createQuotaTracer } from './quota-trace.mjs';
@@ -530,26 +531,34 @@ export function createMonitorService(options = {}) {
     return null;
   }
 
-  function getCachedSqlChildren(parentId, appDataDirs) {
-    const cleanId = String(parentId || '').trim().toLowerCase();
-    if (!cleanId) return [];
-    const out = [];
-    const seen = new Set();
+  function getCachedLiveIndex(appDataDirs) {
+    const indexes = [];
     for (const appData of appDataDirs || []) {
       const dbPath = join(appData, 'conversation_summaries.db');
       const sig = dbFileSig(dbPath);
       if (!sig) continue;
       let entry = childrenIndexCache.get(dbPath);
       if (!entry || entry.sig !== sig) {
-        const index = readConversationChildrenIndex(dbPath);
-        entry = { sig, index };
+        const live = readConversationLiveIndex(dbPath);
+        entry = { sig, live };
         childrenIndexCache.delete(dbPath);
         childrenIndexCache.set(dbPath, entry);
         if (childrenIndexCache.size > 8) {
           childrenIndexCache.delete(childrenIndexCache.keys().next().value);
         }
       }
-      const kids = entry.index.get(cleanId);
+      indexes.push(entry.live);
+    }
+    return indexes;
+  }
+
+  function getCachedSqlChildren(parentId, appDataDirs) {
+    const cleanId = String(parentId || '').trim().toLowerCase();
+    if (!cleanId) return [];
+    const out = [];
+    const seen = new Set();
+    for (const live of getCachedLiveIndex(appDataDirs)) {
+      const kids = live.byParent.get(cleanId);
       if (Array.isArray(kids)) {
         for (const kid of kids) {
           if (kid?.id && !seen.has(kid.id)) {
@@ -560,6 +569,313 @@ export function createMonitorService(options = {}) {
       }
     }
     return out;
+  }
+
+  function getCachedLiveStatus(convId, appDataDirs) {
+    const cleanId = String(convId || '').trim().toLowerCase();
+    if (!cleanId) return null;
+    for (const live of getCachedLiveIndex(appDataDirs)) {
+      const hit = live.statusById.get(cleanId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  const guardAlertDebounce = new Map(); // alertKey -> lastFiredMs
+  const FLAGSHIP_MODEL_RE = /(?:neon.*(?:high|xhigh|extra)|opus|gpt-5|o1|o3|claude-4.*pro|gemini-3-1-pro|gemini-2-5-pro)/i;
+
+  function fireDebouncedGuardAlert(alertKey, level, title, body, cfg, cooldownMs = 180_000) {
+    if (!cfg?.enabled || (!cfg.desktopToast && !cfg.soundEffects)) return;
+    const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
+    const prevMs = guardAlertDebounce.get(alertKey) || 0;
+    if (prevMs && nowMs - prevMs < cooldownMs) return;
+    guardAlertDebounce.set(alertKey, nowMs);
+    if (guardAlertDebounce.size > 64) {
+      guardAlertDebounce.delete(guardAlertDebounce.keys().next().value);
+    }
+    if (typeof options.sendNativeAlertFn === 'function') {
+      options.sendNativeAlertFn({ level, title, body, config: cfg });
+    } else {
+      sendNativeAlert({ level, title, body, config: cfg, platform: options.platform });
+    }
+  }
+
+  function evaluateSwarmGuard(convId, publicSnap, subSummary, cfg) {
+    if (!subSummary || !(subSummary.count > 0)) return null;
+    const mainCostUsd =
+      typeof publicSnap?.totals?.costUsd === 'number' && Number.isFinite(publicSnap.totals.costUsd)
+        ? publicSnap.totals.costUsd
+        : 0;
+    const swarmCostUsd =
+      typeof subSummary.costUsd === 'number' && Number.isFinite(subSummary.costUsd)
+        ? subSummary.costUsd
+        : 0;
+    const totalUsd = mainCostUsd + swarmCostUsd;
+    const swarmSharePct = totalUsd > 0 ? Math.round((swarmCostUsd / totalUsd) * 1000) / 10 : null;
+
+    const flagshipWorkers = [];
+    const flagshipModelSet = new Set();
+    for (const it of Array.isArray(subSummary.items) ? subSummary.items : []) {
+      if (!it || it.unreadable) continue;
+      const mStr = `${it.model || ''} ${it.modelLabel || ''}`;
+      if (FLAGSHIP_MODEL_RE.test(mStr)) {
+        flagshipWorkers.push(it.id);
+        flagshipModelSet.add(it.shortModel || it.modelLabel || it.model);
+      }
+    }
+
+    const enabled = cfg.swarmGuard !== false;
+    const budgetUsd = Number(cfg.swarmBudgetUsd) || 15;
+    const overBudget = Boolean(enabled && swarmCostUsd >= budgetUsd);
+    const flagshipAlert = Boolean(enabled && cfg.swarmFlagshipAlert !== false && flagshipWorkers.length > 0);
+    const flagshipModels = [...flagshipModelSet].slice(0, 4);
+
+    if (overBudget) {
+      fireDebouncedGuardAlert(
+        `swarm-budget:${convId}:${Math.floor(swarmCostUsd / budgetUsd)}`,
+        'warn',
+        `Swarm spend hit $${swarmCostUsd.toFixed(2)}`,
+        `${subSummary.count} workers crossed your $${budgetUsd} swarm guardrail.`,
+        cfg,
+        300_000
+      );
+    } else if (flagshipAlert) {
+      fireDebouncedGuardAlert(
+        `swarm-flagship:${convId}:${flagshipModels.join(',')}`,
+        'warn',
+        `Flagship model on ${flagshipWorkers.length} worker${flagshipWorkers.length === 1 ? '' : 's'}`,
+        `Spawned ${flagshipModels.join(', ')} inside swarm — check orchestrator routing if you meant to use Helium/Flash.`,
+        cfg,
+        300_000
+      );
+    }
+
+    return {
+      enabled,
+      overBudget,
+      budgetUsd,
+      flagshipAlert,
+      flagshipCount: flagshipWorkers.length,
+      flagshipModels,
+      swarmSharePct,
+      mainCostUsd: Math.round(mainCostUsd * 100) / 100,
+      swarmCostUsd: Math.round(swarmCostUsd * 100) / 100,
+    };
+  }
+
+  function evaluateWatchdog(convId, locatedPath, publicSnap, subSummary, speedSummary, dirs, cfg) {
+    const enabled = cfg.stallWatchdog !== false;
+    const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
+    const baseThreshold = Number(cfg.stallThresholdSec) || 180;
+    const ttftBound =
+      typeof speedSummary?.avgTtftSec === 'number' && speedSummary.avgTtftSec > 0
+        ? Math.round(speedSummary.avgTtftSec * 6)
+        : 0;
+    const thresholdSec = Math.max(45, Math.max(baseThreshold, ttftBound));
+
+    const liveMeta = getCachedLiveStatus(convId, dirs);
+    const isRunning = Boolean(liveMeta?.isRunning);
+    let lastActivityMs = liveMeta?.lastModifiedMs || 0;
+    if (locatedPath) {
+      try {
+        const mtime = statSync(locatedPath).mtimeMs;
+        if (mtime > lastActivityMs) lastActivityMs = mtime;
+      } catch {
+        // Ignore stat error.
+      }
+    }
+    const latestReplyMs = publicSnap?.latest?.createdAt ? Date.parse(publicSnap.latest.createdAt) || 0 : 0;
+    if (latestReplyMs > lastActivityMs) lastActivityMs = latestReplyMs;
+
+    const silentSec =
+      isRunning && lastActivityMs > 0 ? Math.max(0, Math.round((nowMs - lastActivityMs) / 1000)) : 0;
+    const stalled = Boolean(enabled && isRunning && silentSec >= thresholdSec);
+
+    const stalledWorkers = [];
+    for (const it of Array.isArray(subSummary?.items) ? subSummary.items : []) {
+      if (!it || !it.isRunning || !it.id) continue;
+      const wMod = Number(it.lastModifiedMs) || 0;
+      const wSilent = wMod > 0 ? Math.max(0, Math.round((nowMs - wMod) / 1000)) : 0;
+      if (enabled && wSilent >= thresholdSec) {
+        stalledWorkers.push({
+          id: it.id,
+          role: it.role || `Worker ${it.id.slice(0, 6)}`,
+          shortModel: it.shortModel || it.modelLabel || '',
+          silentSec: wSilent,
+        });
+      }
+    }
+
+    if (stalled) {
+      fireDebouncedGuardAlert(
+        `stall-main:${convId}:${Math.floor(silentSec / thresholdSec)}`,
+        'warn',
+        `Chat stalled (${Math.round(silentSec / 60)}m silent)`,
+        'Still marked RUNNING with no transcript updates. Open Context Monitor to cancel cleanly.',
+        cfg,
+        180_000
+      );
+    } else if (stalledWorkers.length > 0) {
+      const top = stalledWorkers[0];
+      fireDebouncedGuardAlert(
+        `stall-worker:${top.id}:${Math.floor(top.silentSec / thresholdSec)}`,
+        'warn',
+        `Zombie worker detected (${top.role})`,
+        `${stalledWorkers.length} running worker${stalledWorkers.length === 1 ? '' : 's'} silent for ${Math.round(top.silentSec / 60)}m+. Cancel in Context Monitor.`,
+        cfg,
+        180_000
+      );
+    }
+
+    return {
+      enabled,
+      isRunning,
+      silentSec,
+      stalled,
+      thresholdSec,
+      stalledWorkers,
+      canCancel: lsClient.isConfigured(),
+    };
+  }
+
+  let storageHealthCache = { atMs: 0, data: null };
+
+  async function measureDirBytes(rootDir, maxEntries = 20_000) {
+    let bytes = 0;
+    let files = 0;
+    let truncated = false;
+    const stack = [rootDir];
+    while (stack.length > 0) {
+      const cur = stack.pop();
+      let entries;
+      try {
+        entries = await readdir(cur, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const ent of entries) {
+        if (files >= maxEntries) {
+          truncated = true;
+          return { bytes, files, truncated };
+        }
+        const full = join(cur, ent.name);
+        if (ent.isDirectory()) {
+          stack.push(full);
+        } else if (ent.isFile()) {
+          try {
+            const st = await lstat(full);
+            bytes += st.size;
+            files += 1;
+          } catch {
+            // Skip transient file.
+          }
+        }
+      }
+    }
+    return { bytes, files, truncated };
+  }
+
+  async function handleStorageHealthGet(force = false) {
+    const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
+    if (!force && storageHealthCache.data && nowMs - storageHealthCache.atMs < 45_000) {
+      return storageHealthCache.data;
+    }
+    const dirs = resolveAppDataDirs();
+    const paths = resolveStatsPaths({
+      antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+      dataDir: options.statsDataDir || options.executableDataDir || undefined,
+      homeDir: options.homeDir,
+    });
+    const eventsDir =
+      options.eventsDir ||
+      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+
+    const [brain, conversations, events, sidecarData] = await Promise.all([
+      measureDirBytes(paths.brainDir, 12_000),
+      measureDirBytes(paths.conversationsDir, 8_000),
+      measureDirBytes(eventsDir, 8_000),
+      measureDirBytes(paths.dataDir, 1_000),
+    ]);
+
+    const gzActive = (() => {
+      try {
+        return Boolean(statSync(paths.cachePath).isFile() || statSync(paths.archivePath).isFile());
+      } catch {
+        return false;
+      }
+    })();
+
+    const data = {
+      ok: true,
+      antigravityDir: paths.antigravityDir,
+      gzipActive: gzActive,
+      buckets: {
+        brain,
+        conversations,
+        events,
+        sidecarData,
+      },
+      totalBytes: brain.bytes + conversations.bytes + events.bytes + sidecarData.bytes,
+      measuredAtMs: nowMs,
+    };
+    storageHealthCache = { atMs: nowMs, data };
+    return data;
+  }
+
+  async function handleStoragePruneEvents() {
+    const dirs = resolveAppDataDirs();
+    const paths = resolveStatsPaths({
+      antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+      dataDir: options.statsDataDir || options.executableDataDir || undefined,
+      homeDir: options.homeDir,
+    });
+    const eventsDir =
+      options.eventsDir ||
+      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+    const pruned = await pruneSidecarEventsDir(eventsDir, {
+      maxFiles: options.eventsMaxFiles ?? DEFAULT_EVENTS_MAX_FILES,
+      fsPromises: options.eventsFsPromises,
+    });
+    const health = await handleStorageHealthGet(true);
+    return { ok: !pruned.error, pruned, health };
+  }
+
+  async function handleWatchdogCancel(data = {}) {
+    const targetId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!targetId || !ID_RE.test(targetId)) {
+      return { ok: false, error: 'Missing valid conversation ID.' };
+    }
+    return lsClient.cancelInvocation(targetId);
+  }
+
+  async function handleCompactionRescueAnchor(data = {}) {
+    const convId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    if (!convId || !ID_RE.test(convId)) {
+      return { ok: false, error: 'No active conversation selected.' };
+    }
+    const dirs = resolveAppDataDirs();
+    const located = locateTranscript(convId, dirs);
+    const wsInfo = resolveConvWorkspace(convId, located.path || '', data?.workspaceUri || '');
+    const gitDrift =
+      options.enableGitDrift === false || !wsInfo.workspacePath
+        ? null
+        : gitDriftTracker.getDrift(wsInfo.workspacePath, 0);
+    const built = buildCompactionAnchor({
+      transcriptPath: located.path || '',
+      workspacePath: wsInfo.workspacePath || '',
+      gitDrift,
+    });
+    const action = String(data?.action || 'copy').toLowerCase();
+    if (action === 'inject') {
+      const sent = await lsClient.sendUserMessage(convId, built.prompt);
+      if (!sent.ok) return { ok: false, error: sent.error, ...built };
+      return { ok: true, action: 'inject', ...built };
+    }
+    const copied =
+      typeof options.copyClipboardFn === 'function'
+        ? options.copyClipboardFn(built.prompt)
+        : copyTextToClipboard(built.prompt);
+    return { ok: Boolean(copied?.ok), action: 'copy', error: copied?.error || '', ...built };
   }
 
   function getCachedTailMeta(transcriptPath, sig) {
@@ -972,10 +1288,38 @@ export function createMonitorService(options = {}) {
     const tracedSnap = enrichedSnap.hasData
       ? quotaTracer.enrichSnapshot(convId, enrichedSnap, quota)
       : enrichedSnap;
+    const watchdog = evaluateWatchdog(
+      convId,
+      located.path,
+      tracedSnap,
+      sub.summary,
+      speedSummary,
+      dirs,
+      budget.config
+    );
+    const swarmGuard = evaluateSwarmGuard(convId, tracedSnap, sub.summary, budget.config);
+    if (budget.config.loopDetector !== false && tracedSnap.loopWarning && tracedSnap.latest) {
+      fireDebouncedGuardAlert(
+        `loop:${convId}:${tracedSnap.loopWarning.kind}:${tracedSnap.latest.turnNum}`,
+        'warn',
+        tracedSnap.loopWarning.title,
+        tracedSnap.loopWarning.body,
+        budget.config,
+        180_000
+      );
+    }
+
+    const wdSig = `${watchdog.isRunning ? 1 : 0}:${watchdog.stalled ? 1 : 0}:${watchdog.stalledWorkers.length}:${watchdog.isRunning ? Math.floor(watchdog.silentSec / 15) : 0}`;
+    const sgSig = swarmGuard
+      ? `${swarmGuard.enabled ? 1 : 0}:${swarmGuard.overBudget ? 1 : 0}:${swarmGuard.flagshipCount}:${swarmGuard.swarmSharePct ?? 'x'}`
+      : 'none';
+    const rwSig = tracedSnap.quotaRunway
+      ? `${tracedSnap.quotaRunway.runwayMin ?? 'x'}:${tracedSnap.quotaRunway.willExhaustBeforeReset ? 1 : 0}`
+      : 'none';
     const qbSig = tracedSnap.quotaBurn
       ? `${tracedSnap.quotaBurn.session5hPct}:${tracedSnap.quotaBurn.sessionWeeklyPct}:${tracedSnap.quotaBurn.fiveHCalibrated ? 1 : 0}:${tracedSnap.quotaBurn.weeklyCalibrated ? 1 : 0}`
       : 'none';
-    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${keepAliveSig}|${quotaSig}|${gitSig}|${burnCurrency.code}|${qbSig}|${speedSig}`;
+    const etag = `${pluginVersion}|${convId}|${snap.sig}|${title}|${sub.sigPart}|${guideSig}|${updateSig}|${budgetSig}|${keepAliveSig}|${quotaSig}|${gitSig}|${burnCurrency.code}|${qbSig}|${speedSig}|${wdSig}|${sgSig}|${rwSig}`;
     if (data?.etag && data.etag === etag) {
       return { unchanged: true, etag };
     }
@@ -987,6 +1331,8 @@ export function createMonitorService(options = {}) {
       etag,
       subagents: sub.summary,
       speed: speedSummary,
+      watchdog,
+      swarmGuard,
       compactionGuide,
       budget,
       keepAlive,
@@ -1613,6 +1959,10 @@ export function createMonitorService(options = {}) {
     handleUpdateStatus,
     handleUpdateApply,
     handleUpdateDismiss,
+    handleStorageHealthGet,
+    handleStoragePruneEvents,
+    handleWatchdogCancel,
+    handleCompactionRescueAnchor,
     destroy,
     updater,
     whenScanReady: () => compactionLearner.whenReady(),

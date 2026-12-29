@@ -356,6 +356,7 @@
     const section = doc?.getElementById('swarm-section');
     const barEl = doc?.getElementById('swarm-model-bar');
     const activePill = doc?.getElementById('swarm-active-pill');
+    const guardPill = doc?.getElementById('swarm-guard-pill');
     const metaEl = doc?.getElementById('swarm-meta');
     if (!section || !barEl) return;
 
@@ -364,6 +365,10 @@
     const models = Array.isArray(sub?.models) ? sub.models.filter((m) => m && (m.totalInput > 0 || m.count > 0)) : [];
     if (!sub || !Number.isFinite(subCount) || subCount <= 0 || models.length === 0) {
       section.classList.add('hidden');
+      if (guardPill) {
+        setTextIfChanged(guardPill, '');
+        guardPill.classList.add('hidden');
+      }
       setAttrIfChanged(barEl, 'data-has-hover', '');
       reconcileByAttr(barEl, [], 'data-model-key', (m) => m.model, () => doc.createElement('button'), () => {});
       return;
@@ -378,6 +383,20 @@
       } else {
         setTextIfChanged(activePill, '');
         activePill.classList.add('hidden');
+      }
+    }
+
+    const sg = rootSnap?.swarmGuard;
+    if (guardPill) {
+      if (sg?.enabled && sg.overBudget) {
+        setTextIfChanged(guardPill, `Over $${sg.budgetUsd}`);
+        setClassIfChanged(guardPill, 'status-pill error');
+      } else if (sg?.enabled && sg.flagshipAlert && sg.flagshipCount > 0) {
+        setTextIfChanged(guardPill, `${sg.flagshipCount} flagship`);
+        setClassIfChanged(guardPill, 'status-pill warn');
+      } else {
+        setTextIfChanged(guardPill, '');
+        setClassIfChanged(guardPill, 'status-pill warn hidden');
       }
     }
 
@@ -986,6 +1005,10 @@
       t.warmCacheHitPct != null
         ? `<div class="tt-row"><span class="tt-k">Since reply 2</span><span class="tt-v">${Number(t.warmCacheHitPct).toFixed(1)}% reused</span></div>`
         : '';
+    const bustRow =
+      (Number(t.phantomCacheBusts) || 0) > 0
+        ? `<div class="tt-row"><span class="tt-k">Mid-warm phantom busts</span><span class="tt-v">${t.phantomCacheBusts}</span></div>`
+        : '';
 
     return `<div class="tt-head"><span>Fast memory</span><span>${esc(pill)}</span></div>` +
       `<div class="tt-row"><span class="tt-k">Last reply</span><span class="tt-v">${esc(clock)}</span></div>` +
@@ -994,6 +1017,7 @@
       `<div class="tt-row"><span class="tt-k">Whole chat reused</span><span class="tt-v">${fmtExact(t.cacheRead)} (${sHit.toFixed(1)}%)</span></div>` +
       `<div class="tt-row"><span class="tt-k">Whole chat new</span><span class="tt-v">${fmtExact(t.freshInput)}</span></div>` +
       warmRow +
+      bustRow +
       '<div class="tt-note">Fast memory stays warm when replies arrive within this model\'s cache window, reducing repeated work.</div>';
   }
 
@@ -1288,8 +1312,14 @@
     ];
     const swarmCost = fmtBurnCurrency(sub.costUsd, rootSnap?.burnCurrency);
     const mainCost = fmtBurnCurrency(rootSnap?.totals?.costUsd, rootSnap?.burnCurrency);
+    const sg = rootSnap?.swarmGuard;
     if (swarmCost || mainCost) {
-      rows.push(`<div class="tt-row"><span class="tt-k">Est. cost (Swarm vs Main)</span><span class="tt-v">${esc(swarmCost || '—')} vs ${esc(mainCost || '—')}</span></div>`);
+      const shareStr =
+        sg && typeof sg.swarmSharePct === 'number' ? ` (${sg.swarmSharePct.toFixed(0)}% swarm)` : '';
+      rows.push(`<div class="tt-row"><span class="tt-k">Est. cost (Swarm vs Main)</span><span class="tt-v">${esc(swarmCost || '—')} vs ${esc(mainCost || '—')}${esc(shareStr)}</span></div>`);
+    }
+    if (sg?.enabled && sg.flagshipCount > 0 && Array.isArray(sg.flagshipModels) && sg.flagshipModels.length > 0) {
+      rows.push(`<div class="tt-row"><span class="tt-k">Flagship workers (${sg.flagshipCount})</span><span class="tt-v">${esc(sg.flagshipModels.join(', '))}</span></div>`);
     }
     if (Array.isArray(sub.roles) && sub.roles.length > 0) {
       const roleHtml = sub.roles

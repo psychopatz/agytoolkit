@@ -1258,3 +1258,109 @@ test('pruneSidecarEventsDir caps old event JSON files, preserves non-JSON files,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('service exposes storage health, compaction rescue anchor, watchdog cancel, and swarm guardrails', async () => {
+  const dir = makeTempDir();
+  try {
+    const appData = join(dir, 'antigravity');
+    const convId = '77770000-0000-0000-0000-000000000001';
+    const childId = '77770000-0000-0000-0000-000000000002';
+    const logsDir = join(appData, 'brain', convId, '.system_generated', 'logs');
+    const childLogsDir = join(appData, 'brain', childId, '.system_generated', 'logs');
+    const eventsDir = join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+    mkdirSync(logsDir, { recursive: true });
+    mkdirSync(childLogsDir, { recursive: true });
+    mkdirSync(eventsDir, { recursive: true });
+    writeFileSync(join(eventsDir, '20261229_010000.000_a.json'), '{"a":1}');
+
+    writeFileSync(
+      join(logsDir, 'transcript.jsonl'),
+      [
+        { type: 'USER_INPUT', content: 'Refactor auth middleware cleanly' },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          created_at: '2026-12-29T10:00:00Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 40_000,
+          cache_read_tokens: 0,
+          output_tokens: 400,
+          tool_calls: [{ name: 'invoke_subagent', args: { Role: 'WorkerA' } }],
+        },
+        {
+          type: 'GENERIC',
+          source: 'MODEL',
+          content: `Created the following subagent:\n{"conversationId":"${childId}"}`,
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    );
+    writeFileSync(
+      join(childLogsDir, 'transcript.jsonl'),
+      JSON.stringify({
+        type: 'PLANNER_RESPONSE',
+        step_index: 1,
+        created_at: '2026-12-29T10:00:05Z',
+        model: 'gemini-4-neon-high',
+        input_tokens: 50_000,
+        cache_read_tokens: 0,
+        output_tokens: 600,
+      }) + '\n'
+    );
+
+    const cancelledIds = [];
+    const copiedTexts = [];
+    const svc = createMonitorService({
+      baseDir: MONITOR_DIR,
+      appDataDirs: [appData],
+      statsAntigravityDir: appData,
+      statsDataDir: join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'data'),
+      eventsDir,
+      budgetConfigPath: join(dir, 'budget.json'),
+      getTitle: () => 'Guards Test',
+      enableGitDrift: false,
+      copyClipboardFn: (txt) => {
+        copiedTexts.push(txt);
+        return { ok: true, method: 'mock' };
+      },
+      lsClient: {
+        isConfigured: () => true,
+        getCachedQuota: () => null,
+        getCachedModels: () => ({ models: [], defaultModelEnum: '', available: true }),
+        getCachedTrajectoryMeta: () => null,
+        cancelInvocation: async (id) => {
+          cancelledIds.push(id);
+          return { ok: true };
+        },
+        sendUserMessage: async () => ({ ok: true }),
+      },
+    });
+    try {
+      const snap = svc.handleContext({ conversationId: convId });
+      assert.ok(snap.swarmGuard);
+      assert.equal(snap.swarmGuard.flagshipCount, 1);
+      assert.equal(snap.swarmGuard.flagshipAlert, true);
+      assert.ok(snap.watchdog);
+      assert.equal(snap.watchdog.canCancel, true);
+
+      const cancelRes = await svc.handleWatchdogCancel({ conversationId: childId });
+      assert.equal(cancelRes.ok, true);
+      assert.deepEqual(cancelledIds, [childId]);
+
+      const rescueRes = await svc.handleCompactionRescueAnchor({ conversationId: convId, action: 'copy' });
+      assert.equal(rescueRes.ok, true);
+      assert.ok(copiedTexts[0].includes('Post-Compaction Grounding Anchor'));
+      assert.ok(copiedTexts[0].includes('Refactor auth middleware cleanly'));
+
+      const health = await svc.handleStorageHealthGet(true);
+      assert.equal(health.ok, true);
+      assert.equal(health.buckets.events.files, 1);
+      assert.ok(health.totalBytes > 0);
+    } finally {
+      svc.destroy();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

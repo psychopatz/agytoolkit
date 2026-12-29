@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import {
   readProtoDurationSec,
   readProtoTimestampMs,
@@ -268,9 +269,10 @@ test('stats-scanner archives deleted chats privacy-safely and persists currency 
     assert.equal(second.audit.cacheHits, 1);
     assert.equal(second.audit.cacheMisses, 0);
 
-    // Verify archive file exists and contains ZERO prompt text
-    const rawArchive = readFileSync(join(dataDir, 'stats-history-archive.json'), 'utf8');
+    // Verify gzipped archive file exists and contains ZERO prompt text
+    const rawArchive = gunzipSync(readFileSync(join(dataDir, 'stats-history-archive.json.gz'))).toString('utf8');
     assert.ok(!rawArchive.includes('TOP SECRET PROMPT TEXT'));
+    assert.equal(existsSync(join(dataDir, 'stats-scan-cache.json.gz')), true);
 
     // Delete live brain dir -> conversation stays in stats via permanent archive
     rmSync(join(agyDir, 'brain', convId), { recursive: true, force: true });
@@ -278,6 +280,18 @@ test('stats-scanner archives deleted chats privacy-safely and persists currency 
     assert.equal(afterDelete.conversations.length, 1);
     assert.equal(afterDelete.conversations[0].archivedDeleted, true);
     assert.equal(afterDelete.audit.archivedDeletedConversations, 1);
+
+    // Legacy uncompressed JSON auto-migrates to .json.gz on next UsageScanner construction
+    const migDir = join(dir, 'legacy-mig');
+    mkdirSync(migDir, { recursive: true });
+    writeFileSync(
+      join(migDir, 'stats-history-archive.json'),
+      JSON.stringify({ version: 1, entries: { [convId]: { sig: 's', calls: [{ model: 'm' }], promptTimestamps: [] } } })
+    );
+    const migScanner = new UsageScanner({ antigravityDir: agyDir, dataDir: migDir });
+    assert.ok(migScanner.archive.entries[convId]);
+    assert.equal(existsSync(join(migDir, 'stats-history-archive.json.gz')), true);
+    assert.equal(existsSync(join(migDir, 'stats-history-archive.json')), false);
 
     // Preferences persistence (USD / PHP / EUR)
     const prefsPath = join(dataDir, 'stats-preferences.json');

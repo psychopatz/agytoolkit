@@ -707,7 +707,10 @@ function createParserState() {
     latestModel: '',
     prevContextModel: '',
     prevTotalContext: 0,
+    prevStepCreatedMs: 0,
+    phantomCacheBusts: 0,
     pendingToolReturns: 0,
+    pendingToolErrors: 0,
     pendingMediaCount: 0,
     pendingMediaTypes: new Set(),
     pendingPayloads: [],
@@ -1152,6 +1155,12 @@ function processLine(state, line) {
   if (obj.type === 'GENERIC') {
     if (obj.source === 'MODEL' || obj.source === 'TOOL') {
       state.pendingToolReturns += 1;
+      const hasToolError =
+        (typeof obj.exit_code === 'number' && obj.exit_code !== 0) ||
+        (typeof obj.error === 'string' && obj.error.trim().length > 0);
+      if (hasToolError) {
+        state.pendingToolErrors += 1;
+      }
       const contentStr = typeof obj.content === 'string' ? obj.content : '';
       const strippedBody = stripToolReturnHeader(contentStr);
       const bytes = contentStr ? Buffer.byteLength(contentStr, 'utf8') : 0;
@@ -1235,6 +1244,7 @@ function processLine(state, line) {
       });
 
     const stepToolReturns = state.pendingToolReturns;
+    const stepToolErrors = state.pendingToolErrors;
     const stepMediaCount = state.pendingMediaCount;
     const stepMediaTypes = [...state.pendingMediaTypes];
 
@@ -1242,6 +1252,29 @@ function processLine(state, line) {
     state.pendingKeepAlive = false;
 
     const tsMs = obj.created_at ? Date.parse(obj.created_at) || 0 : 0;
+    const gapSec =
+      tsMs > 0 && state.prevStepCreatedMs > 0 ? Math.max(0, (tsMs - state.prevStepCreatedMs) / 1000) : null;
+    if (tsMs > 0) state.prevStepCreatedMs = tsMs;
+
+    const stepMeta = inferModelMeta(step.stepModel);
+    const familyTtlSec =
+      stepMeta.family === 'claude' ? 300 : stepMeta.family === 'openai' ? 600 : stepMeta.family === 'gemini' ? 1800 : 300;
+    let cacheMissReason = null;
+    if (turnNum > 1 && step.totalContext >= 20_000 && cacheHitPct < 30) {
+      if (step.compacted) {
+        cacheMissReason = 'post_compact';
+      } else if (step.modelSwitched) {
+        cacheMissReason = 'model_switch';
+      } else if (gapSec !== null && gapSec >= familyTtlSec) {
+        cacheMissReason = 'idle_ttl';
+      } else if (gapSec !== null && gapSec < 120) {
+        cacheMissReason = 'phantom_bust';
+        state.phantomCacheBusts += 1;
+      } else {
+        cacheMissReason = 'cold_rerun';
+      }
+    }
+
     const burn = computeStepBurn(
       {
         inputTokens: step.fresh,
@@ -1293,6 +1326,8 @@ function processLine(state, line) {
       toolsCount: tools.length,
       tools: tools.slice(0, 8),
       toolReturnsCount: stepToolReturns,
+      toolErrorCount: stepToolErrors,
+      ...(cacheMissReason ? { cacheMissReason } : {}),
       heavyReturns,
       incomingBytes,
       mediaCount: stepMediaCount,
@@ -1310,10 +1345,91 @@ function processLine(state, line) {
     if (stepMediaCount > 0) state.mediaSteps += 1;
 
     state.pendingToolReturns = 0;
+    state.pendingToolErrors = 0;
     state.pendingMediaCount = 0;
     state.pendingMediaTypes = new Set();
     state.pendingPayloads = [];
   }
+}
+
+function detectAgentLoop(steps) {
+  if (!Array.isArray(steps) || steps.length < 3) return null;
+  // Only consider consecutive post-compaction steps in the recent tail
+  const tail = [];
+  for (let i = steps.length - 1; i >= Math.max(0, steps.length - 6); i -= 1) {
+    const s = steps[i];
+    if (!s) continue;
+    tail.unshift(s);
+    if (s.compacted) break;
+  }
+  if (tail.length < 3) return null;
+
+  // 1) Repeated consecutive tool errors (>= 3 in a row)
+  let errStreak = 0;
+  let errAdded = 0;
+  let errTool = '';
+  for (let i = tail.length - 1; i >= 0; i -= 1) {
+    const s = tail[i];
+    if ((Number(s.toolErrorCount) || 0) > 0) {
+      errStreak += 1;
+      if (s.delta > 0) errAdded += s.delta;
+      if (!errTool && Array.isArray(s.tools) && s.tools.length > 0) {
+        errTool = s.tools[0];
+      }
+    } else {
+      break;
+    }
+  }
+  if (errStreak >= 3) {
+    const label = errTool || 'tool calls';
+    return {
+      kind: 'repeated_error',
+      count: errStreak,
+      tool: label,
+      addedTokens: errAdded,
+      title: `Loop warning: ${label} failed ${errStreak}× in a row`,
+      body: `The last ${errStreak} replies hit non-zero tool errors${errAdded > 0 ? ` (+${Math.round(errAdded / 1000)}k context)` : ''}. Consider intervening or canceling before wasting quota.`,
+    };
+  }
+
+  // 2) Same non-edit tool thrash (>= 4 consecutive steps with > 25k growth & zero edits)
+  if (tail.length >= 4) {
+    const last4 = tail.slice(-4);
+    const hasEdit = last4.some((s) =>
+      Array.isArray(s.tools) && s.tools.some((t) => /edit|write|replace/i.test(String(t)))
+    );
+    const leadTools = last4.map((s) => (Array.isArray(s.tools) && s.tools.length > 0 ? s.tools[0] : ''));
+    const sameTool = leadTools[0] && leadTools.every((t) => t === leadTools[0]);
+    const growth4 = last4.reduce((acc, s) => acc + (s.delta > 0 ? s.delta : 0), 0);
+    if (!hasEdit && sameTool && growth4 >= 25_000) {
+      return {
+        kind: 'tool_thrash',
+        count: 4,
+        tool: leadTools[0],
+        addedTokens: growth4,
+        title: `Loop warning: repeated ${leadTools[0]} (4×, no edits)`,
+        body: `Called ${leadTools[0]} 4 consecutive times without editing files (+${Math.round(growth4 / 1000)}k context).`,
+      };
+    }
+  }
+
+  // 3) Rapid context bloat (>= 50k net growth across 3 consecutive non-compacted steps)
+  const last3 = tail.slice(-3);
+  if (!last3.some((s) => s.compacted)) {
+    const growth3 = last3.reduce((acc, s) => acc + (s.delta > 0 ? s.delta : 0), 0);
+    if (growth3 >= 50_000 && last3.every((s) => s.delta >= 8_000)) {
+      return {
+        kind: 'rapid_bloat',
+        count: 3,
+        tool: '',
+        addedTokens: growth3,
+        title: `Rapid growth: +${Math.round(growth3 / 1000)}k in 3 replies`,
+        body: 'Context is climbing unusually fast across 3 consecutive replies — check large tool outputs or consider a handoff.',
+      };
+    }
+  }
+
+  return null;
 }
 
 function buildSnapshot(state) {
@@ -1353,6 +1469,7 @@ function buildSnapshot(state) {
     avgStepDelta && avgStepDelta > 0 ? Math.floor(remainingTokens / avgStepDelta) : null;
 
   const contextBreakdown = buildContextBreakdown(state, currentContext, modelMeta.contextWindow);
+  const loopWarning = detectAgentLoop(steps);
 
   return {
     hasData: steps.length > 0,
@@ -1367,6 +1484,7 @@ function buildSnapshot(state) {
     avgStepDelta,
     estStepsLeft,
     contextBreakdown,
+    loopWarning,
     latest,
     userTurns: state.userTurns,
     modelSteps: steps.length,
@@ -1387,6 +1505,7 @@ function buildSnapshot(state) {
       savingsUsd: state.hasPricedSteps ? Math.round(state.totalSavingsUsd * 1_000_000) / 1_000_000 : 0,
       sessionCacheHitPct,
       warmCacheHitPct,
+      phantomCacheBusts: state.phantomCacheBusts,
       toolCalls: state.totalToolCalls,
       toolReturns: state.totalToolReturns,
       mediaItems: state.totalMediaItems,

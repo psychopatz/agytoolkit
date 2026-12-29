@@ -538,6 +538,77 @@ export function inferWorkspacePathFromTranscript(transcriptPath) {
 }
 
 /**
+ * Build a ultra-compact (< 300 tokens) post-compaction grounding anchor listing
+ * current git branch, dirty/modified files, recent commits, and the latest active goal
+ * so a freshly compacted agent stays grounded without re-reading the repo.
+ */
+export function buildCompactionAnchor({
+  transcriptPath = '',
+  workspacePath = '',
+  gitDrift = null,
+} = {}) {
+  const lines = ['[Post-Compaction Grounding Anchor — Do NOT re-read unchanged files]'];
+
+  const repos = collectMultiRepoGitSnapshots(workspacePath, [], 0);
+  if (repos.length > 0) {
+    for (const r of repos.slice(0, 3)) {
+      const branch = r.branch || 'detached';
+      const head = r.headShort ? ` @ ${r.headShort}` : '';
+      lines.push(`Repo: ${r.name} (${branch}${head})`);
+      if (Array.isArray(r.dirtyFiles) && r.dirtyFiles.length > 0) {
+        lines.push(`Dirty/uncommitted (${r.dirtyFiles.length}): ${r.dirtyFiles.slice(0, 12).join(', ')}`);
+      }
+      if (Array.isArray(r.recentCommits) && r.recentCommits.length > 0) {
+        lines.push(`Recent commits: ${r.recentCommits.slice(0, 3).join(' | ')}`);
+      }
+    }
+  } else if (gitDrift?.hasGit) {
+    lines.push(
+      `Repo branch: ${gitDrift.branch || 'detached'}${gitDrift.headShort ? ` @ ${gitDrift.headShort}` : ''}${gitDrift.dirtyCount ? ` (${gitDrift.dirtyCount} dirty)` : ''}`
+    );
+    if (Array.isArray(gitDrift.recentSubjects) && gitDrift.recentSubjects.length > 0) {
+      lines.push(`Recent commits: ${gitDrift.recentSubjects.slice(0, 3).join(' | ')}`);
+    }
+  }
+
+  if (transcriptPath) {
+    const tail = readTailRecords(transcriptPath, 192 * 1024);
+    const edited = [];
+    const seen = new Set();
+    let lastUser = '';
+    for (let i = tail.length - 1; i >= 0; i -= 1) {
+      const rec = tail[i];
+      if (!lastUser && rec?.type === 'USER_INPUT') {
+        const cleaned = cleanUserText(rec.content);
+        if (cleaned && !isHandoffRequestText(cleaned) && !isFillerUserMessage(cleaned)) {
+          lastUser = truncateCleanly(cleaned.replace(/\s+/g, ' '), 220);
+        }
+      }
+      const tcs = Array.isArray(rec?.tool_calls) ? rec.tool_calls : [];
+      for (const tc of tcs) {
+        const hit = extractPathFromToolCall(tc);
+        if (hit?.isWrite && hit.path && !seen.has(hit.path) && edited.length < 8) {
+          seen.add(hit.path);
+          edited.push(formatRepoRelativePath(hit.path, repos));
+        }
+      }
+    }
+    if (edited.length > 0) {
+      lines.push(`Recently edited files: ${edited.join(', ')}`);
+    }
+    if (lastUser) {
+      lines.push(`Active user goal: ${lastUser}`);
+    }
+  }
+
+  const prompt = lines.join('\n');
+  return {
+    prompt,
+    estTokens: Math.max(1, Math.round(prompt.length / 4)),
+  };
+}
+
+/**
  * Zero-Token Instant Local Handoff builder.
  * Builds a concise, editable handoff prompt directly from the full local
  * transcript spine + multi-repo git state & session commits.

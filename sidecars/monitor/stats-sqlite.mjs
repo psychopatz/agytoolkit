@@ -739,28 +739,29 @@ export function readConversationSpeedStats(dbPath) {
 }
 
 /**
- * Build a read-only `parentConversationId -> children[]` index from `conversation_summaries.db`.
- * Fast (~0.6ms) and exposes live `agent_name` + `status` (running/idle) for orchestrator swarms.
+ * Build a read-only `{ byParent, statusById }` index from `conversation_summaries.db`.
+ * Fast (~0.6ms) and exposes live `agent_name`, `status` (running/idle), and `lastModifiedMs`
+ * for both swarm discovery and the stall/zombie-worker watchdog.
  *
  * @param {string} summariesDbPath
- * @returns {Map<string, Array<{ id: string, role: string, status: 'running'|'idle', isRunning: boolean, stepCount: number, nestingDepth: number, lastModifiedMs: number }>>}
+ * @returns {{ byParent: Map<string, Array<object>>, statusById: Map<string, { id: string, role: string, status: 'running'|'idle', isRunning: boolean, stepCount: number, nestingDepth: number, lastModifiedMs: number, parentConversationId: string }> }}
  */
-export function readConversationChildrenIndex(summariesDbPath) {
-  const index = openReadOnlySqlite(summariesDbPath, (db) => {
+export function readConversationLiveIndex(summariesDbPath) {
+  const result = openReadOnlySqlite(summariesDbPath, (db) => {
     const rows = db
       .prepare(
         `SELECT conversation_id, parent_conversation_id, agent_name, status,
                 step_count, nesting_depth, last_modified_time
-         FROM conversation_summaries
-         WHERE parent_conversation_id IS NOT NULL AND parent_conversation_id != ''`
+         FROM conversation_summaries`
       )
       .all();
 
     const byParent = new Map();
+    const statusById = new Map();
     for (const r of rows) {
       const id = String(r.conversation_id || '').trim().toLowerCase();
+      if (!id) continue;
       const parentId = String(r.parent_conversation_id || '').trim().toLowerCase();
-      if (!id || !parentId || id === parentId) continue;
       const rawStatus = String(r.status || '');
       const isRunning = /RUNNING|GENERATING|PENDING|QUEUED/i.test(rawStatus);
       const item = {
@@ -771,13 +772,17 @@ export function readConversationChildrenIndex(summariesDbPath) {
         stepCount: Number(r.step_count) || 0,
         nestingDepth: Number(r.nesting_depth) || 0,
         lastModifiedMs: Date.parse(String(r.last_modified_time || '')) || 0,
+        parentConversationId: parentId,
       };
-      let list = byParent.get(parentId);
-      if (!list) {
-        list = [];
-        byParent.set(parentId, list);
+      statusById.set(id, item);
+      if (parentId && parentId !== id) {
+        let list = byParent.get(parentId);
+        if (!list) {
+          list = [];
+          byParent.set(parentId, list);
+        }
+        list.push(item);
       }
-      list.push(item);
     }
 
     for (const list of byParent.values()) {
@@ -787,10 +792,18 @@ export function readConversationChildrenIndex(summariesDbPath) {
           (b.lastModifiedMs || 0) - (a.lastModifiedMs || 0)
       );
     }
-    return byParent;
+    return { byParent, statusById };
   });
 
-  return index || new Map();
+  return result || { byParent: new Map(), statusById: new Map() };
+}
+
+/**
+ * Backwards-compatible parent -> children map wrapper.
+ * @param {string} summariesDbPath
+ */
+export function readConversationChildrenIndex(summariesDbPath) {
+  return readConversationLiveIndex(summariesDbPath).byParent;
 }
 
 /**

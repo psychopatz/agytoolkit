@@ -9,6 +9,13 @@
     { sec: 180, label: '3m' },
   ];
   const KEEP_ALIVE_MAX_PINGS_PRESETS = [1, 2, 3, 4, 5];
+  const STALL_THRESHOLD_PRESETS = [
+    { sec: 90, label: '90s' },
+    { sec: 180, label: '3m' },
+    { sec: 300, label: '5m' },
+    { sec: 600, label: '10m' },
+  ];
+  const SWARM_BUDGET_PRESETS = [5, 15, 30, 50];
   const API_MODELS = [
     'gemini-2.5-flash',
     'gemini-flash-latest',
@@ -97,6 +104,16 @@
     let apiCfgLoaded = false;
     let apiKeyDraft = '';
     let apiModelDraft = 'gemini-2.5-flash';
+    let storageHealth = null;
+    let storageLoading = false;
+
+    function fmtStorageBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+      if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+      if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+      return `${Math.round(n)} B`;
+    }
 
     function isNotifyActive(cfg) {
       return Boolean(cfg && cfg.enabled && (cfg.desktopToast || cfg.soundEffects));
@@ -287,6 +304,16 @@
         return `<button type="button" class="budget-chip${active}" data-ka-max="${val}"${busy ? ' disabled' : ''}>${val}×</button>`;
       }).join('');
 
+      const stallButtons = STALL_THRESHOLD_PRESETS.map(({ sec, label }) => {
+        const active = (cfg.stallThresholdSec ?? 180) === sec ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-stall-sec="${sec}"${busy ? ' disabled' : ''}>${esc(label)}</button>`;
+      }).join('');
+
+      const swarmBudgetButtons = SWARM_BUDGET_PRESETS.map((usd) => {
+        const active = (cfg.swarmBudgetUsd ?? 15) === usd ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-swarm-budget="${usd}"${busy ? ' disabled' : ''}>\$${usd}</button>`;
+      }).join('');
+
       const kaBadge = resolveKeepAlivePill(cfg, currentKeepAlive);
       const kaCanReset = Boolean(
         currentKeepAlive &&
@@ -432,6 +459,103 @@
         }),
         '</div>',
         '</section>',
+
+        // Card 3: Runtime Guards (Toggleable: Stall Watchdog, Loop Detector, Swarm Guard, Quota Runway, Compaction Rescue)
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Runtime guards</span>',
+        '<span class="settings-badge-pill">Toggleable</span>',
+        '</div>',
+        '<div class="settings-group">',
+        renderSwitchRow({
+          key: 'stallWatchdog',
+          title: 'Stall & zombie-worker watchdog',
+          tag: fmtSecShort(cfg.stallThresholdSec ?? 180),
+          desc: 'Alerts when a running chat or worker goes silent past the threshold and offers 1-click Cancel.',
+          checked: cfg.stallWatchdog !== false,
+        }),
+        cfg.stallWatchdog !== false
+          ? [
+              '<div class="settings-subpanel">',
+              '<div class="budget-section">',
+              `<div class="budget-row-label"><span>Silent timeout</span><span class="mono">${esc(fmtSecShort(cfg.stallThresholdSec ?? 180))}</span></div>`,
+              `<div class="budget-chip-row">${stallButtons}</div>`,
+              '</div>',
+              '</div>',
+            ].join('')
+          : '',
+        renderSwitchRow({
+          key: 'loopDetector',
+          title: 'Agent loop & thrash detector',
+          desc: 'Flags consecutive tool errors (3×), repeated non-edit tool loops (4×), or rapid 3-turn bloat (+50k).',
+          checked: cfg.loopDetector !== false,
+        }),
+        renderSwitchRow({
+          key: 'swarmGuard',
+          title: 'Swarm spend & flagship guard',
+          tag: `$${cfg.swarmBudgetUsd ?? 15}`,
+          desc: 'Warns when swarm workers exceed your budget cap or launch expensive flagship models.',
+          checked: cfg.swarmGuard !== false,
+        }),
+        cfg.swarmGuard !== false
+          ? [
+              '<div class="settings-subpanel">',
+              renderSwitchRow({
+                key: 'swarmFlagshipAlert',
+                title: 'Flagship worker spawn warning',
+                desc: 'Alert when a child worker uses Neon High/X-High, Opus, Pro, or GPT-5 instead of Helium/Flash.',
+                checked: cfg.swarmFlagshipAlert !== false,
+              }),
+              '<div class="budget-section">',
+              `<div class="budget-row-label"><span>Swarm spend cap</span><span class="mono">$${cfg.swarmBudgetUsd ?? 15}</span></div>`,
+              `<div class="budget-chip-row">${swarmBudgetButtons}</div>`,
+              '</div>',
+              '</div>',
+            ].join('')
+          : '',
+        renderSwitchRow({
+          key: 'quotaRunway',
+          title: '5-hour quota runway estimate',
+          desc: 'Shows rolling burn velocity and whether your pace will hit 0% before the 5h window resets.',
+          checked: cfg.quotaRunway !== false,
+        }),
+        renderSwitchRow({
+          key: 'compactionRescue',
+          title: 'Post-compaction Git anchor rescue',
+          desc: 'Shows Copy / Inject Git Anchor buttons right after compaction so the agent avoids re-reading unchanged files.',
+          checked: cfg.compactionRescue !== false,
+        }),
+        '</div>',
+        '</section>',
+
+        // Card 4: Always-On Storage Health & Gzip Telemetry
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Storage health</span>',
+        `<span class="settings-badge-pill${storageHealth?.gzipActive ? ' is-ok' : ''}">${
+          storageHealth
+            ? `${esc(fmtStorageBytes(storageHealth.totalBytes))}${storageHealth.gzipActive ? ' · gzip' : ''}`
+            : storageLoading
+              ? 'Scanning…'
+              : 'Always on'
+        }</span>`,
+        '</div>',
+        '<div class="settings-row-desc">Usage cache &amp; archive compress automatically with gzip (~10× smaller NVMe writes). Event logs prune to 500 files.</div>',
+        storageHealth?.buckets
+          ? [
+              '<div class="storage-grid">',
+              `<div class="storage-row"><span class="storage-k">brain/</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.brain?.bytes))}</span></div>`,
+              `<div class="storage-row"><span class="storage-k">conversations/</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.conversations?.bytes))}</span></div>`,
+              `<div class="storage-row"><span class="storage-k">events/ (${storageHealth.buckets.events?.files ?? 0})</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.events?.bytes))}</span></div>`,
+              `<div class="storage-row"><span class="storage-k">sidecar_data</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.sidecarData?.bytes))}</span></div>`,
+              '</div>',
+            ].join('')
+          : '',
+        '<div class="settings-actions-row">',
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-prune-events"${busy || storageLoading ? ' disabled' : ''}>Prune Events (Keep 500)</button>`,
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-refresh"${busy || storageLoading ? ' disabled' : ''}>Refresh Sizes</button>`,
+        '</div>',
+        '</section>',
       ].join('');
 
       const alertsSectionHtml = [
@@ -574,12 +698,61 @@
       }
     }
 
+    async function ensureStorageHealthLoaded(force = false) {
+      if (storageLoading || (!force && storageHealth)) return;
+      const f = getFetch();
+      if (!f) return;
+      storageLoading = true;
+      if (tabActive) renderSettings();
+      try {
+        const res = await f('/api/storage-health', { method: 'GET' });
+        const data = await res?.json?.();
+        if (data?.ok) {
+          storageHealth = data;
+        }
+      } catch {
+        // Optional feature.
+      } finally {
+        storageLoading = false;
+        if (tabActive) renderSettings();
+      }
+    }
+
+    async function pruneStorageEvents() {
+      const f = getFetch();
+      if (!f || busy || storageLoading) return;
+      busy = true;
+      statusNote = 'Pruning event logs…';
+      statusTone = '';
+      renderSettings();
+      try {
+        const res = await f('/api/storage-health/prune-events', { method: 'POST' });
+        const data = await res?.json?.();
+        if (data?.health) storageHealth = data.health;
+        if (data?.ok) {
+          const removed = Number(data?.pruned?.removed) || 0;
+          statusNote = removed > 0 ? `Pruned ${removed} old events` : 'Events already within 500 cap';
+          statusTone = 'ok';
+        } else {
+          statusNote = 'Event prune failed';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Event prune failed';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
+      }
+    }
+
     function activateSettingsTab() {
       tabActive = true;
       statusNote = '';
       statusTone = '';
       void ensureBudgetLoaded();
       void ensureApiConfigLoaded();
+      void ensureStorageHealthLoaded(false);
       renderSettings();
     }
 
@@ -865,6 +1038,14 @@
         void saveApiKeyConfig(true);
         return;
       }
+      if (action === 'storage-prune-events') {
+        void pruneStorageEvents();
+        return;
+      }
+      if (action === 'storage-refresh') {
+        void ensureStorageHealthLoaded(true);
+        return;
+      }
 
       const cap = btn.getAttribute('data-budget-cap');
       if (cap) {
@@ -889,6 +1070,16 @@
       const kaMax = btn.getAttribute('data-ka-max');
       if (kaMax) {
         void patchBudget({ cacheKeepAliveMaxPings: Number(kaMax) });
+        return;
+      }
+      const stallSec = btn.getAttribute('data-stall-sec');
+      if (stallSec) {
+        void patchBudget({ stallThresholdSec: Number(stallSec) });
+        return;
+      }
+      const swarmBudget = btn.getAttribute('data-swarm-budget');
+      if (swarmBudget) {
+        void patchBudget({ swarmBudgetUsd: Number(swarmBudget) });
       }
     }
 

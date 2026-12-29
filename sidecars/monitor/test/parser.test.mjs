@@ -1900,3 +1900,72 @@ test('contextBreakdown attributes 6 buckets post-compaction, absorbs truncated t
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('parser classifies mid-warm phantom cache busts and detects consecutive tool-error agent loops', () => {
+  const dir = makeTempDir();
+  try {
+    const p = join(dir, 'quirks.jsonl');
+    writeFileSync(
+      p,
+      [
+        { type: 'USER_INPUT', content: 'Fix failing test' },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          created_at: '2026-12-29T10:00:00Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 100_000,
+          cache_read_tokens: 0,
+          output_tokens: 300,
+          tool_calls: [{ name: 'run_command' }],
+        },
+        { type: 'GENERIC', source: 'MODEL', content: 'Command exited with code 1', exit_code: 1 },
+        // Step 2: 20s later, cold rerun (<30% hit) -> phantom_bust!
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 3,
+          created_at: '2026-12-29T10:00:20Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 102_000,
+          cache_read_tokens: 3_000,
+          output_tokens: 250,
+          tool_calls: [{ name: 'run_command' }],
+        },
+        { type: 'GENERIC', source: 'MODEL', content: 'Command exited with code 1', exit_code: 1 },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 5,
+          created_at: '2026-12-29T10:00:40Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 3_000,
+          cache_read_tokens: 105_000,
+          output_tokens: 250,
+          tool_calls: [{ name: 'run_command' }],
+        },
+        { type: 'GENERIC', source: 'MODEL', content: 'Command exited with code 2', exit_code: 2 },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 7,
+          created_at: '2026-12-29T10:01:00Z',
+          model: 'gemini-4-neon-xhigh',
+          input_tokens: 3_000,
+          cache_read_tokens: 108_000,
+          output_tokens: 250,
+          tool_calls: [{ name: 'run_command' }],
+        },
+      ]
+        .map((r) => JSON.stringify(r))
+        .join('\n') + '\n'
+    );
+
+    const snap = parseTranscriptIncremental(p);
+    assert.equal(snap.steps[1].cacheMissReason, 'phantom_bust');
+    assert.equal(snap.totals.phantomCacheBusts, 1);
+    assert.ok(snap.loopWarning);
+    assert.equal(snap.loopWarning.kind, 'repeated_error');
+    assert.equal(snap.loopWarning.count, 3);
+    assert.equal(snap.loopWarning.tool, 'run_command');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

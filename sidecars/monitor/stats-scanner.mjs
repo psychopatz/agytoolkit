@@ -17,10 +17,12 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   findFallbackTranscriptPath,
   isSqliteSupported,
@@ -71,19 +73,52 @@ export function resolveStatsPaths(options = {}) {
     conversationsDir: join(antigravityDir, 'conversations'),
     brainDir: join(antigravityDir, 'brain'),
     dataDir,
-    cachePath: join(dataDir, 'stats-scan-cache.json'),
-    archivePath: join(dataDir, 'stats-history-archive.json'),
+    cachePath: join(dataDir, 'stats-scan-cache.json.gz'),
+    legacyCachePath: join(dataDir, 'stats-scan-cache.json'),
+    archivePath: join(dataDir, 'stats-history-archive.json.gz'),
+    legacyArchivePath: join(dataDir, 'stats-history-archive.json'),
     preferencesPath: join(dataDir, 'stats-preferences.json'),
   };
 }
 
-function writeJsonAtomic(filePath, dataDir, obj) {
+function isGzipBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
+}
+
+function readJsonMaybeGz(primaryPath, fallbackPath = '') {
+  for (const candidate of [primaryPath, fallbackPath]) {
+    if (!candidate || !existsSync(candidate)) continue;
+    try {
+      const buf = readFileSync(candidate);
+      const text = isGzipBuffer(buf) ? gunzipSync(buf).toString('utf8') : buf.toString('utf8');
+      return { parsed: JSON.parse(text), fromLegacy: candidate === fallbackPath && candidate !== primaryPath };
+    } catch {
+      // Try fallback or rebuild cleanly.
+    }
+  }
+  return { parsed: null, fromLegacy: false };
+}
+
+function writeJsonAtomic(filePath, dataDir, obj, options = {}) {
   if (!filePath) return;
+  const compress = Boolean(options.compress) || String(filePath).endsWith('.gz');
   try {
     mkdirSync(dataDir, { recursive: true });
     const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+    const payload = JSON.stringify(obj);
+    if (compress) {
+      writeFileSync(tmp, gzipSync(Buffer.from(payload, 'utf8'), { level: 6 }));
+    } else {
+      writeFileSync(tmp, payload, 'utf8');
+    }
     renameSync(tmp, filePath);
+    if (options.removeLegacyPath && options.removeLegacyPath !== filePath && existsSync(options.removeLegacyPath)) {
+      try {
+        unlinkSync(options.removeLegacyPath);
+      } catch {
+        // Non-fatal cleanup.
+      }
+    }
   } catch {
     // Non-fatal if sidecar data dir is read-only.
   }
@@ -126,32 +161,18 @@ function fileSignature(filePath) {
   return sig;
 }
 
-function loadScanCache(cachePath) {
-  if (!cachePath || !existsSync(cachePath)) {
-    return { version: CACHE_VERSION, entries: {} };
-  }
-  try {
-    const parsed = JSON.parse(readFileSync(cachePath, 'utf8'));
-    if (parsed?.version === CACHE_VERSION && parsed.entries && typeof parsed.entries === 'object') {
-      return parsed;
-    }
-  } catch {
-    // Rebuild cleanly on corrupt cache.
+function loadScanCache(cachePath, legacyPath = '') {
+  const { parsed } = readJsonMaybeGz(cachePath, legacyPath);
+  if (parsed?.version === CACHE_VERSION && parsed.entries && typeof parsed.entries === 'object') {
+    return parsed;
   }
   return { version: CACHE_VERSION, entries: {} };
 }
 
-export function loadHistoryArchive(archivePath) {
-  if (!archivePath || !existsSync(archivePath)) {
-    return { version: ARCHIVE_VERSION, entries: {} };
-  }
-  try {
-    const parsed = JSON.parse(readFileSync(archivePath, 'utf8'));
-    if (parsed?.version === ARCHIVE_VERSION && parsed.entries && typeof parsed.entries === 'object') {
-      return parsed;
-    }
-  } catch {
-    // Start fresh if malformed.
+export function loadHistoryArchive(archivePath, legacyPath = '') {
+  const { parsed } = readJsonMaybeGz(archivePath, legacyPath);
+  if (parsed?.version === ARCHIVE_VERSION && parsed.entries && typeof parsed.entries === 'object') {
+    return parsed;
   }
   return { version: ARCHIVE_VERSION, entries: {} };
 }
@@ -268,9 +289,32 @@ function assignProjectLabels(conversations) {
 export class UsageScanner {
   constructor(options = {}) {
     this.paths = options.paths || resolveStatsPaths(options);
-    this.cache = loadScanCache(this.paths.cachePath);
-    this.archive = loadHistoryArchive(this.paths.archivePath);
+    this.cache = loadScanCache(this.paths.cachePath, this.paths.legacyCachePath);
+    this.archive = loadHistoryArchive(this.paths.archivePath, this.paths.legacyArchivePath);
     this.lastScan = null;
+    // Migrate legacy uncompressed JSON files on first load to cut SSD footprint (~10x smaller).
+    if (
+      this.paths.legacyCachePath &&
+      existsSync(this.paths.legacyCachePath) &&
+      !existsSync(this.paths.cachePath) &&
+      Object.keys(this.cache.entries).length > 0
+    ) {
+      writeJsonAtomic(this.paths.cachePath, this.paths.dataDir, this.cache, {
+        compress: true,
+        removeLegacyPath: this.paths.legacyCachePath,
+      });
+    }
+    if (
+      this.paths.legacyArchivePath &&
+      existsSync(this.paths.legacyArchivePath) &&
+      !existsSync(this.paths.archivePath) &&
+      Object.keys(this.archive.entries).length > 0
+    ) {
+      writeJsonAtomic(this.paths.archivePath, this.paths.dataDir, this.archive, {
+        compress: true,
+        removeLegacyPath: this.paths.legacyArchivePath,
+      });
+    }
   }
 
   /**
@@ -485,10 +529,16 @@ export class UsageScanner {
     }
 
     if (cacheDirty) {
-      writeJsonAtomic(this.paths.cachePath, this.paths.dataDir, this.cache);
+      writeJsonAtomic(this.paths.cachePath, this.paths.dataDir, this.cache, {
+        compress: true,
+        removeLegacyPath: this.paths.legacyCachePath,
+      });
     }
     if (archiveDirty) {
-      writeJsonAtomic(this.paths.archivePath, this.paths.dataDir, this.archive);
+      writeJsonAtomic(this.paths.archivePath, this.paths.dataDir, this.archive, {
+        compress: true,
+        removeLegacyPath: this.paths.legacyArchivePath,
+      });
     }
 
     conversations.sort((a, b) => b.lastTimestampMs - a.lastTimestampMs);

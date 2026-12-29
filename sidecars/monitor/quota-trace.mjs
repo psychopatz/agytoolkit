@@ -476,6 +476,44 @@ export function createQuotaTracer(options = {}) {
     const session5hPct = roundPct((totalUsd / budget.fiveHUsd) * 100);
     const sessionWeeklyPct = roundPct((totalUsd / budget.weeklyUsd) * 100);
 
+    // 5-hour rolling burn velocity & time-to-0% runway (last 15 minutes of activity)
+    let quotaRunway = null;
+    if (liveBuckets?.fiveH && live5hRem !== null) {
+      const resetMs = Number(liveBuckets.fiveH.resetMs) || 0;
+      const resetMin = resetMs > nowMs ? Math.max(1, Math.round((resetMs - nowMs) / 60_000)) : null;
+      const windowMs = 15 * 60 * 1000;
+      const cutoffMs = nowMs - windowMs;
+      let recent5hPct = 0;
+      let earliestTs = 0;
+      let recentCount = 0;
+      for (const s of enrichedSteps) {
+        const ts = s.createdAt ? Date.parse(s.createdAt) || 0 : 0;
+        if (ts >= cutoffMs && ts <= nowMs + 60_000) {
+          recent5hPct += Number(s.quotaTrace?.step5hPct) || 0;
+          recentCount += 1;
+          if (!earliestTs || ts < earliestTs) earliestTs = ts;
+        }
+      }
+      if (recentCount >= 2 && recent5hPct >= 0.3) {
+        const spanMin = Math.max(3, Math.min(15, (nowMs - earliestTs) / 60_000));
+        const pctPerMin = recent5hPct / spanMin;
+        const pctPerHour = Math.round(pctPerMin * 60 * 10) / 10;
+        const runwayMin = pctPerMin > 0 ? Math.max(1, Math.round(live5hRem / pctPerMin)) : null;
+        const willExhaustBeforeReset = Boolean(
+          runwayMin !== null && resetMin !== null && runwayMin < resetMin
+        );
+        quotaRunway = {
+          familyKey,
+          remainingPct: live5hRem,
+          pctPerHour,
+          recentBurnPct: roundPct(recent5hPct),
+          runwayMin,
+          resetMin,
+          willExhaustBeforeReset,
+        };
+      }
+    }
+
     return {
       ...snap,
       steps: enrichedSteps,
@@ -488,6 +526,7 @@ export function createQuotaTracer(options = {}) {
         fiveHCalibrated: budget.fiveHCalibrated,
         weeklyCalibrated: budget.weeklyCalibrated,
       },
+      quotaRunway,
     };
   }
 

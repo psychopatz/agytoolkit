@@ -296,7 +296,15 @@
       gitPill.title = tipLines.join('\n');
     }
 
-    function renderQuotaCard(quota) {
+    function fmtRunwayMinutes(mins) {
+      const m = Math.max(1, Math.round(Number(mins) || 0));
+      if (m < 60) return `${m}m`;
+      const h = Math.floor(m / 60);
+      const r = m % 60;
+      return r > 0 ? `${h}h ${r}m` : `${h}h`;
+    }
+
+    function renderQuotaCard(quota, snap = lastSnap) {
       if (!quotaCard || !quotaBody) return;
       const groups = Array.isArray(quota?.groups) ? quota.groups : [];
       if (groups.length === 0) {
@@ -348,6 +356,25 @@
         }
         htmlParts.push('</div>');
         htmlParts.push('</div>');
+      }
+
+      const runwayEnabled = snap?.budget?.config?.quotaRunway !== false;
+      const rw = runwayEnabled ? snap?.quotaRunway : null;
+      if (rw && typeof rw.runwayMin === 'number' && Number.isFinite(rw.runwayMin)) {
+        const cls = rw.willExhaustBeforeReset
+          ? rw.runwayMin <= 30
+            ? ' is-error'
+            : ' is-warn'
+          : '';
+        const statusText = rw.willExhaustBeforeReset
+          ? `~${fmtRunwayMinutes(rw.runwayMin)} left — hits 0% before ${fmtRunwayMinutes(rw.resetMin)} reset`
+          : `~${fmtRunwayMinutes(rw.runwayMin)} runway · resets before empty`;
+        htmlParts.push(
+          `<div id="quota-runway-line" class="quota-runway-line${cls}">` +
+            `<span>5h pace ~${Number(rw.pctPerHour || 0).toFixed(1)}%/hr</span>` +
+            `<span class="mono">${esc(statusText)}</span>` +
+            '</div>'
+        );
       }
 
       const nextHtml = htmlParts.join('');
@@ -1187,7 +1214,7 @@
       }
       syncHandoffPill();
       renderGitDrift(lastSnap?.gitDrift ?? null);
-      renderQuotaCard(lastSnap?.quota ?? null);
+      renderQuotaCard(lastSnap?.quota ?? null, lastSnap);
       renderColdCacheNudge(lastSnap);
       if (tabActive && !apiStreaming && !busy) {
         const subEl = studioRoot?.querySelector?.('.handoff-studio-sub');

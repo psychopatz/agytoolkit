@@ -169,6 +169,27 @@
       };
     }
 
+    // Priority 3.5 (always-on): Unexpected mid-warm phantom cache bust (< 2m after previous reply)
+    if (
+      latest.cacheMissReason === 'phantom_bust' ||
+      (Number.isFinite(gapSec) &&
+        gapSec >= 0 &&
+        gapSec < 120 &&
+        Number.isFinite(hit) &&
+        hit < 30 &&
+        (Number(latest.totalContext) || 0) >= 20_000)
+    ) {
+      const busts = Number(snap.totals?.phantomCacheBusts) || 0;
+      const gapLabel = Number.isFinite(gapSec) ? `${Math.max(1, Math.round(gapSec))}s` : 'seconds';
+      return {
+        priority: 3.5,
+        kind: 'phantom_cache_bust',
+        tone: 'warn',
+        title: 'Why it changed: Unexpected mid-warm cache bust',
+        body: `Reused only ${Math.round(hit)}% just ${gapLabel} after the previous reply (likely MCP/rule reload or backend reroute)${busts > 1 ? ` · ${busts} phantom busts this chat` : ''}.`,
+      };
+    }
+
     // Priority 4: Large file, image, or parallel batch added
     const delta = Number(latest.delta);
     const mediaCount = Number(latest.mediaCount) || 0;
@@ -224,6 +245,18 @@
       };
     }
 
+    // Priority 5: Agent loop / thrash detector (toggleable in Settings)
+    const loopEnabled = snap.budget?.config?.loopDetector !== false;
+    if (loopEnabled && snap.loopWarning && typeof snap.loopWarning === 'object') {
+      return {
+        priority: 5,
+        kind: `loop_${snap.loopWarning.kind || 'warn'}`,
+        tone: 'warn',
+        title: snap.loopWarning.title || 'Loop warning',
+        body: snap.loopWarning.body || '',
+      };
+    }
+
     return null;
   }
 
@@ -232,22 +265,39 @@
     const noteEl = doc.getElementById('change-note');
     const titleEl = doc.getElementById('change-note-title');
     const bodyEl = doc.getElementById('change-note-body');
+    const actionsEl = doc.getElementById('change-note-actions');
     const note = resolveWhyItChanged(snap);
     if (!note) {
       noteEl?.classList.add('hidden');
+      noteEl?.classList.remove('is-warn');
+      actionsEl?.classList.add('hidden');
       setTextIfChanged(titleEl, '');
       setTextIfChanged(bodyEl, '');
       return null;
     }
     setTextIfChanged(titleEl, note.title);
     setTextIfChanged(bodyEl, note.body);
+    noteEl?.classList.toggle('is-warn', note.tone === 'warn');
     noteEl?.classList.remove('hidden');
+
+    if (actionsEl) {
+      const rescueEnabled = snap?.budget?.config?.compactionRescue !== false;
+      const isCompactNote =
+        note.kind === 'auto_compact' ||
+        note.kind === 'manual_compact' ||
+        note.kind === 'pending_auto_compact' ||
+        note.kind === 'pending_manual_compact';
+      actionsEl.classList.toggle('hidden', !(rescueEnabled && isCompactNote));
+    }
     return note;
   }
 
   function clearChangeNote(doc) {
     if (!doc) return;
-    doc.getElementById('change-note')?.classList.add('hidden');
+    const noteEl = doc.getElementById('change-note');
+    noteEl?.classList.add('hidden');
+    noteEl?.classList.remove('is-warn');
+    doc.getElementById('change-note-actions')?.classList.add('hidden');
     setTextIfChanged(doc.getElementById('change-note-title'), '');
     setTextIfChanged(doc.getElementById('change-note-body'), '');
   }

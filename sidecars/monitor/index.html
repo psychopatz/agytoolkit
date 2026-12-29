@@ -130,6 +130,14 @@
       </section>
 
       <div id="dashboard" class="dashboard hidden">
+        <!-- Live Stall / Zombie-Worker Watchdog Banner -->
+        <section id="watchdog-banner" class="watchdog-banner hidden" role="status">
+          <div class="watchdog-row">
+            <span id="watchdog-copy" class="watchdog-copy"></span>
+            <button id="watchdog-cancel-btn" class="watchdog-cancel-btn hidden" type="button">Cancel</button>
+          </div>
+        </section>
+
         <!-- Early 75% Auto-Compaction Heads-Up Banner -->
         <section id="heads-up-banner" class="heads-up-banner hidden" role="status">
           <div class="heads-up-head-row">
@@ -213,6 +221,7 @@
               <button id="swarm-trigger" class="swarm-trigger" type="button" data-tt="swarm-overview">
                 <span class="plain-label">Swarm &amp; models</span>
                 <span id="swarm-active-pill" class="status-pill ok hidden"></span>
+                <span id="swarm-guard-pill" class="status-pill warn hidden"></span>
               </button>
               <span id="swarm-meta" class="small muted mono"></span>
             </div>
@@ -226,6 +235,11 @@
         <section id="change-note" class="change-note hidden" aria-live="polite">
           <div id="change-note-title" class="change-note-title"></div>
           <div id="change-note-body" class="change-note-body"></div>
+          <div id="change-note-actions" class="change-note-actions hidden">
+            <button id="rescue-copy-btn" class="rescue-btn" type="button" data-rescue-action="copy">Copy Git Anchor</button>
+            <button id="rescue-inject-btn" class="rescue-btn" type="button" data-rescue-action="inject">Inject Anchor</button>
+            <span id="rescue-status" class="small muted"></span>
+          </div>
         </section>
 
         <!-- Trend Chart -->

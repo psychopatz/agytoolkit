@@ -435,3 +435,64 @@ test('renderChangeNote renders in place and auto-hides on steady turn or clearCh
   changeNote.clearChangeNote(doc);
   assert.equal(noteEl.classList.contains('hidden'), true);
 });
+
+test('change-note classifies always-on phantom cache busts, toggleable loop warnings, and toggleable compaction rescue actions', () => {
+  const { dom, changeNote } = setupChangeNote();
+  const doc = dom.document;
+  const noteEl = doc.getElementById('change-note');
+  const actionsEl = doc.getElementById('change-note-actions');
+
+  // Always-on Priority 3.5: unexpected mid-warm phantom cache bust (< 2m after prev reply)
+  const phantom = changeNote.resolveWhyItChanged({
+    hasData: true,
+    modelFamily: 'gemini',
+    totals: { phantomCacheBusts: 2 },
+    steps: [
+      makeStep(10, { createdAt: '2026-12-01T08:00:00Z', totalContext: 120_000 }),
+      makeStep(11, {
+        createdAt: '2026-12-01T08:00:25Z',
+        totalContext: 122_000,
+        delta: 2_000,
+        cacheHitPct: 4,
+        cacheMissReason: 'phantom_bust',
+      }),
+    ],
+  });
+  assert.equal(phantom.kind, 'phantom_cache_bust');
+  assert.equal(phantom.tone, 'warn');
+  assert.ok(phantom.title.includes('mid-warm cache bust'));
+  assert.ok(phantom.body.includes('2 phantom busts'));
+
+  // Priority 5: Loop warning respects budget.config.loopDetector toggle
+  const loopSnap = {
+    hasData: true,
+    budget: { config: { loopDetector: true } },
+    loopWarning: {
+      kind: 'repeated_error',
+      title: 'Loop warning: run_command failed 3× in a row',
+      body: 'The last 3 replies hit non-zero tool errors.',
+    },
+    steps: [makeStep(1), makeStep(2, { delta: 1_000, cacheHitPct: 95 })],
+  };
+  assert.equal(changeNote.resolveWhyItChanged(loopSnap).kind, 'loop_repeated_error');
+  assert.equal(
+    changeNote.resolveWhyItChanged({ ...loopSnap, budget: { config: { loopDetector: false } } }),
+    null
+  );
+
+  // Post-compaction rescue anchor buttons respect budget.config.compactionRescue toggle
+  const compactSnap = {
+    hasData: true,
+    budget: { config: { compactionRescue: true } },
+    steps: [
+      makeStep(20, { totalContext: 450_000 }),
+      makeStep(21, { totalContext: 45_000, delta: -405_000, compacted: true }),
+    ],
+  };
+  changeNote.renderChangeNote(doc, compactSnap);
+  assert.equal(noteEl.classList.contains('hidden'), false);
+  assert.equal(actionsEl.classList.contains('hidden'), false);
+
+  changeNote.renderChangeNote(doc, { ...compactSnap, budget: { config: { compactionRescue: false } } });
+  assert.equal(actionsEl.classList.contains('hidden'), true);
+});

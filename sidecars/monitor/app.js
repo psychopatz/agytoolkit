@@ -816,6 +816,7 @@
       clearDynamicLists();
       headsUp?.clearHeadsUpBanner?.(doc);
       changeNote?.clearChangeNote?.(doc);
+      $('watchdog-banner')?.classList.add('hidden');
       $('dashboard')?.classList.add('hidden');
       renderedConvId = '';
       lastSnap = null;
@@ -1584,6 +1585,109 @@
       );
     }
 
+    function renderWatchdogBanner(snap) {
+      const banner = $('watchdog-banner');
+      const copyEl = $('watchdog-copy');
+      const cancelBtn = $('watchdog-cancel-btn');
+      if (!banner || !copyEl) return;
+      const wd = snap?.watchdog;
+      if (!wd || !wd.enabled) {
+        banner.classList.add('hidden');
+        return;
+      }
+      const stalledWorkers = Array.isArray(wd.stalledWorkers) ? wd.stalledWorkers : [];
+      if (!wd.stalled && stalledWorkers.length === 0) {
+        banner.classList.add('hidden');
+        return;
+      }
+
+      let targetId = '';
+      let msg = '';
+      if (wd.stalled) {
+        targetId = snap.conversationId || getConvId();
+        msg = `Chat stalled (${fmtDuration(wd.silentSec)} silent while RUNNING) — likely stuck on a tool or stream.`;
+      } else {
+        const top = stalledWorkers[0];
+        targetId = top.id;
+        const extra = stalledWorkers.length > 1 ? ` (+${stalledWorkers.length - 1} more)` : '';
+        msg = `Zombie worker: ${top.role}${top.shortModel ? ` (${top.shortModel})` : ''} silent ${fmtDuration(top.silentSec)}${extra}.`;
+      }
+
+      if (copyEl.textContent !== msg) copyEl.textContent = msg;
+      if (cancelBtn) {
+        if (wd.canCancel && targetId) {
+          cancelBtn.dataset.cancelId = targetId;
+          cancelBtn.textContent = wd.stalled ? 'Cancel Run' : 'Cancel Worker';
+          cancelBtn.classList.remove('hidden');
+        } else {
+          cancelBtn.classList.add('hidden');
+        }
+      }
+      banner.classList.remove('hidden');
+    }
+
+    async function onWatchdogCancelClick(e) {
+      const btn = toElement(e.target)?.closest?.('#watchdog-cancel-btn');
+      const targetId = btn?.dataset?.cancelId || '';
+      if (!btn || !targetId || btn.disabled) return;
+      const f = win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn;
+      if (typeof f !== 'function') return;
+      btn.disabled = true;
+      btn.textContent = 'Canceling…';
+      try {
+        const res = await f('/api/watchdog/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: targetId }),
+        });
+        const data = await res?.json?.();
+        btn.textContent = data?.ok ? 'Canceled' : 'Retry Cancel';
+        etag = '';
+        if (!pollInFlight) void poll();
+      } catch {
+        btn.textContent = 'Retry Cancel';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function onChangeNoteActionsClick(e) {
+      const btn = toElement(e.target)?.closest?.('button[data-rescue-action]');
+      if (!btn || btn.disabled) return;
+      const action = btn.dataset.rescueAction === 'inject' ? 'inject' : 'copy';
+      const convId = lastSnap?.conversationId || getConvId();
+      const statusEl = $('rescue-status');
+      const f = win.sidecar?.fetch ? win.sidecar.fetch.bind(win.sidecar) : fetchFn;
+      if (!convId || typeof f !== 'function') return;
+      btn.disabled = true;
+      if (statusEl) statusEl.textContent = action === 'inject' ? 'Injecting…' : 'Copying…';
+      try {
+        const res = await f('/api/rescue/anchor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: convId, action }),
+        });
+        const data = await res?.json?.();
+        if (data?.ok) {
+          if (statusEl) {
+            statusEl.textContent =
+              action === 'inject'
+                ? `Injected (~${data.estTokens || 0} tok)`
+                : `Copied (~${data.estTokens || 0} tok)`;
+          }
+        } else if (action === 'copy' && data?.prompt && nav?.clipboard?.writeText) {
+          await nav.clipboard.writeText(data.prompt);
+          if (statusEl) statusEl.textContent = `Copied (~${data.estTokens || 0} tok)`;
+        } else if (statusEl) {
+          statusEl.textContent = data?.error || 'Failed';
+        }
+      } catch {
+        if (statusEl) statusEl.textContent = 'Failed';
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     function renderActiveView() {
       const displaySnap = getDisplaySnap();
       if (!displaySnap?.hasData) return;
@@ -1612,6 +1716,7 @@
       });
       headsUp?.renderHeadsUpBanner?.(doc, displaySnap);
       changeNote?.renderChangeNote?.(doc, displaySnap);
+      renderWatchdogBanner(lastSnap);
       renderFreshness();
 
       reconcilingDom = true;
@@ -1662,6 +1767,7 @@
         blurDashboardFocus();
         headsUp?.clearHeadsUpBanner?.(doc);
         changeNote?.clearChangeNote?.(doc);
+        $('watchdog-banner')?.classList.add('hidden');
         if (!nextConvId) {
           clearDynamicLists();
         }
@@ -1745,6 +1851,7 @@
       });
       headsUp?.renderHeadsUpBanner?.(doc, displaySnap);
       changeNote?.renderChangeNote?.(doc, displaySnap);
+      renderWatchdogBanner(snap);
       renderFreshness();
 
       reconcilingDom = true;
@@ -1972,6 +2079,8 @@
     const stepsFilterChipEl = $('steps-filter-chip');
     const stepsSpikesBtnEl = $('steps-spikes-btn');
     const chartModeToggleEl = $('chart-mode-toggle');
+    const watchdogCancelBtnEl = $('watchdog-cancel-btn');
+    const changeNoteActionsEl = $('change-note-actions');
     const chartWrapEl = $('chart-wrap');
     const repliesToggleEl = $('replies-toggle');
     const stepsToggleEl = $('steps-toggle');
@@ -1988,6 +2097,8 @@
     stepsFilterChipEl?.addEventListener('click', onStepsFilterChipClick);
     stepsSpikesBtnEl?.addEventListener('click', onSpikesToggleClick);
     chartModeToggleEl?.addEventListener('click', onChartModeClick);
+    watchdogCancelBtnEl?.addEventListener('click', onWatchdogCancelClick);
+    changeNoteActionsEl?.addEventListener('click', onChangeNoteActionsClick);
     tabBtnContextEl?.addEventListener('click', onTabBtnContextClick);
     tabBtnHandoffEl?.addEventListener('click', onTabBtnHandoffClick);
     tabBtnUsageEl?.addEventListener('click', onTabBtnUsageClick);
@@ -2042,6 +2153,8 @@
       stepsFilterChipEl?.removeEventListener('click', onStepsFilterChipClick);
       stepsSpikesBtnEl?.removeEventListener('click', onSpikesToggleClick);
       chartModeToggleEl?.removeEventListener('click', onChartModeClick);
+      watchdogCancelBtnEl?.removeEventListener('click', onWatchdogCancelClick);
+      changeNoteActionsEl?.removeEventListener('click', onChangeNoteActionsClick);
       tabBtnContextEl?.removeEventListener('click', onTabBtnContextClick);
       tabBtnHandoffEl?.removeEventListener('click', onTabBtnHandoffClick);
       tabBtnUsageEl?.removeEventListener('click', onTabBtnUsageClick);
