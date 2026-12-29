@@ -1345,6 +1345,7 @@
           '<span class="leg-item"><span class="swatch fresh"></span>New</span>';
       } else if (chartStyle === 'minimal_rail') {
         html =
+          '<span class="leg-sep">Cache rail:</span>' +
           '<span class="leg-item"><span class="swatch hit"></span>Hit</span>' +
           '<span class="leg-item"><span class="swatch partial"></span>Partial</span>' +
           '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
@@ -1354,7 +1355,8 @@
           '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
       } else {
         html =
-          '<span class="leg-item"><span class="swatch fresh-hatch"></span>New</span>' +
+          '<span class="leg-item"><span class="swatch fresh-hatch"></span>Fresh</span>' +
+          '<span class="leg-sep">· Rail:</span>' +
           '<span class="leg-item"><span class="swatch hit"></span>Hit</span>' +
           '<span class="leg-item"><span class="swatch partial"></span>Partial</span>' +
           '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
@@ -1366,6 +1368,8 @@
     function renderChart(steps, snap = lastSnap) {
       const wrap = $('chart-wrap');
       const stageEl = $('chart-stage');
+      const railLabelEl = $('chart-rail-label');
+      const railBgEl = $('chart-rail-bg');
       const yMaxEl = $('chart-y-max');
       const yMidEl = $('chart-y-mid');
       const xAxisEl = $('chart-axis-x');
@@ -1377,6 +1381,8 @@
         yMidEl.textContent = '0';
         xAxisEl.textContent = '';
         stageEl?.classList.remove('has-cache-rail');
+        railLabelEl?.classList.add('hidden');
+        railBgEl?.classList.add('hidden');
         renderChartLegend(legendEl, false, 'frost_rail');
         chartGuides?.clearChartGuides?.(doc);
         return;
@@ -1388,6 +1394,8 @@
       const chartStyle = resolveChartCacheStyle(snap);
       const showRail = hasBreakdown && (chartStyle === 'frost_rail' || chartStyle === 'minimal_rail');
       stageEl?.classList.toggle('has-cache-rail', showRail);
+      railLabelEl?.classList.toggle('hidden', !showRail);
+      railBgEl?.classList.toggle('hidden', !showRail);
       wrap?.setAttribute('data-chart-style', hasBreakdown ? chartStyle : 'legacy');
       renderChartLegend(legendEl, hasBreakdown, chartStyle);
 

@@ -1105,7 +1105,10 @@ test('segmented Chat space bar supports hover-only tooltips, hover dimming, clic
     assert.equal(doc.getElementById('chart-mode-toggle'), null);
     assert.equal(chartWrap.getAttribute('data-chart-style'), 'frost_rail');
     assert.equal(chartStage.classList.contains('has-cache-rail'), true);
+    assert.equal(doc.getElementById('chart-rail-label').classList.contains('hidden'), false);
+    assert.equal(doc.getElementById('chart-rail-bg').classList.contains('hidden'), false);
     assert.ok(chartLegend.innerHTML.includes('fresh-hatch'));
+    assert.ok(chartLegend.innerHTML.includes('Rail:'));
 
     const bar3 = doc.querySelector('.bar-col[data-turn="3"]');
     assert.equal(bar3.querySelector('.seg-reused').style.display, 'none');
