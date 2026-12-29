@@ -341,7 +341,7 @@
                 `<div class="storage-item${expanded ? ' is-expanded' : ''}">`,
                 `<button type="button" class="storage-item-head" data-storage-expand="${esc(it.id)}" aria-expanded="${expanded ? 'true' : 'false'}">`,
                 '<div class="storage-item-top">',
-                `<span class="storage-item-title">${esc(it.title)}</span>`,
+                `<span class="storage-item-title-wrap"><span class="storage-item-caret" aria-hidden="true">${expanded ? '▾' : '▸'}</span><span class="storage-item-title">${esc(it.title)}</span></span>`,
                 `<span class="storage-item-size mono">${esc(fmtStorageBytes(it.totalBytes))}</span>`,
                 '</div>',
                 `<div class="storage-item-sub"><span>${esc(subLine)}</span><span class="storage-item-tags">${tags.join('')}</span></div>`,
