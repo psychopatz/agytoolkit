@@ -106,6 +106,13 @@
     let apiModelDraft = 'gemini-2.5-flash';
     let storageHealth = null;
     let storageLoading = false;
+    let storageViewMode = 'trees'; // 'trees' | 'flat'
+    let storageSort = 'largest'; // 'largest' | 'reclaimable' | 'oldest' | 'swarms'
+    let storageSearch = '';
+    let storageShowAll = false;
+    let storageExpandedId = '';
+    let storageConfirmAction = ''; // '' | 'clean-scratch' | 'clean-tasks' | 'clean-orphans'
+    let storageHoveredCat = '';
 
     function fmtStorageBytes(bytes) {
       const n = Number(bytes) || 0;
@@ -113,6 +120,272 @@
       if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
       if (n >= 1024) return `${Math.round(n / 1024)} KB`;
       return `${Math.round(n)} B`;
+    }
+
+    function fmtShortDate(ms) {
+      const n = Number(ms);
+      if (!Number.isFinite(n) || n <= 0) return '—';
+      try {
+        const d = new Date(n);
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return `${months[d.getMonth()]} ${d.getDate()}`;
+      } catch {
+        return '—';
+      }
+    }
+
+    function buildStorageCaptionHtml(health, hoveredKey = '') {
+      const cats = Array.isArray(health?.categories) ? health.categories : [];
+      if (hoveredKey) {
+        const cat = cats.find((c) => c.key === hoveredKey);
+        if (cat) {
+          const recPart =
+            cat.reclaimableBytes > 0
+              ? ` · <span class="storage-cap-reclaim">${esc(fmtStorageBytes(cat.reclaimableBytes))} reclaimable</span>`
+              : '';
+          const filesPart = cat.files > 0 ? ` · ${cat.files.toLocaleString()} files` : '';
+          return (
+            `<span class="seg-dot storage-dot-${esc(cat.key)}"></span>` +
+            `<strong>${esc(cat.label)}</strong> · ${esc(fmtStorageBytes(cat.bytes))} (${Number(cat.pct || 0).toFixed(1)}%)${filesPart}${recPart}`
+          );
+        }
+      }
+      return 'Hover any bar slice for category details · Usage stats stay permanently archived on chat delete.';
+    }
+
+    function buildStorageSectionHtml() {
+      const h = storageHealth;
+      const diskBadge =
+        h?.disk && h.disk.availBytes > 0
+          ? `<span class="settings-badge-pill mono">${esc(fmtStorageBytes(h.disk.availBytes))} SSD free (${Number(h.disk.usedPct || 0).toFixed(0)}%)</span>`
+          : '';
+      const totalBadge = h
+        ? `<span class="settings-badge-pill${h.gzipActive ? ' is-ok' : ''} mono">${esc(fmtStorageBytes(h.totalBytes))}${h.gzipActive ? ' · gzip' : ''}</span>`
+        : `<span class="settings-badge-pill">${storageLoading ? 'Scanning…' : 'Idle'}</span>`;
+
+      if (!h) {
+        return [
+          '<section class="card settings-card">',
+          '<div class="card-head settings-card-head">',
+          '<span class="plain-label">Antigravity storage</span>',
+          totalBadge,
+          '</div>',
+          `<div class="settings-row-desc">${storageLoading ? 'Scanning brain/, conversations/, events/, and sidecar_data…' : 'Click Refresh Scan to inspect per-conversation disk usage.'}</div>`,
+          '<div class="settings-actions-row">',
+          `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-refresh"${busy || storageLoading ? ' disabled' : ''}>${storageLoading ? 'Scanning…' : 'Refresh Scan'}</button>`,
+          '</div>',
+          '</section>',
+        ].join('');
+      }
+
+      const cats = Array.isArray(h.categories) ? h.categories : [];
+      const barSegsHtml = cats
+        .map((c) => {
+          const isHov = storageHoveredCat && storageHoveredCat === c.key;
+          const title = `${c.label}: ${fmtStorageBytes(c.bytes)} (${Number(c.pct || 0).toFixed(1)}%) — ${c.desc || ''}`;
+          return `<button type="button" class="storage-seg storage-seg-${esc(c.key)}${isHov ? ' is-hovered' : ''}" data-storage-cat="${esc(c.key)}" style="flex-grow:${Math.max(1, Math.round(c.bytes / 1024))}" title="${esc(title)}" aria-label="${esc(title)}"></button>`;
+        })
+        .join('');
+
+      const rec = h.reclaimable || {};
+      const sum = h.summary || {};
+
+      const renderConfirmBtn = ({ action, label, preview, disabled, tone = 'ghost' }) => {
+        if (storageConfirmAction === action) {
+          return (
+            `<button type="button" class="update-btn update-btn-danger" data-settings-action="storage-confirm-${esc(action)}"${busy ? ' disabled' : ''}>Confirm ${esc(preview)}</button>` +
+            `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-cancel-confirm"${busy ? ' disabled' : ''}>Cancel</button>`
+          );
+        }
+        return `<button type="button" class="update-btn update-btn-${tone}" data-settings-action="storage-arm-${esc(action)}"${busy || storageLoading || disabled ? ' disabled' : ''}>${esc(label)}${preview ? ` (${esc(preview)})` : ''}</button>`;
+      };
+
+      const overviewCard = [
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        '<span class="plain-label">Antigravity storage</span>',
+        `<div class="storage-head-pills">${diskBadge}${totalBadge}</div>`,
+        '</div>',
+        '<div class="storage-bar-track" aria-label="Storage breakdown by category">',
+        `<div id="storage-bar-fill" class="storage-bar-fill"${storageHoveredCat ? ' data-has-hover="true"' : ''}>${barSegsHtml}</div>`,
+        '</div>',
+        `<div id="storage-seg-caption" class="storage-seg-caption">${buildStorageCaptionHtml(h, storageHoveredCat)}</div>`,
+        '<div class="storage-grid">',
+        `<div class="storage-row"><span class="storage-k">Conversations (${h.buckets?.conversations?.files ?? 0} DBs)</span><span class="storage-v">${esc(fmtStorageBytes(h.buckets?.conversations?.bytes))}</span></div>`,
+        `<div class="storage-row"><span class="storage-k">Brain (${(h.buckets?.brain?.files ?? 0).toLocaleString()} files)</span><span class="storage-v">${esc(fmtStorageBytes(h.buckets?.brain?.bytes))}</span></div>`,
+        `<div class="storage-row"><span class="storage-k">Swarm workers (${sum.subagentCount ?? 0})</span><span class="storage-v">${esc(fmtStorageBytes(sum.subagentBytes))}</span></div>`,
+        `<div class="storage-row"><span class="storage-k">Events (${h.buckets?.events?.files ?? 0}) · Sidecar</span><span class="storage-v">${esc(fmtStorageBytes((h.buckets?.events?.bytes || 0) + (h.buckets?.sidecarData?.bytes || 0)))}</span></div>`,
+        '</div>',
+        '<div class="settings-actions-row">',
+        renderConfirmBtn({
+          action: 'clean-scratch',
+          label: `Clear Scratch (${rec.scratchMinAgeDays ?? 3}d+)`,
+          preview: rec.scratchBytes > 0 ? fmtStorageBytes(rec.scratchBytes) : '0 B',
+          disabled: !(rec.scratchBytes > 0),
+        }),
+        renderConfirmBtn({
+          action: 'clean-tasks',
+          label: `Clear Task Logs (${rec.taskMinAgeDays ?? 7}d+)`,
+          preview: rec.tasksBytes > 0 ? fmtStorageBytes(rec.tasksBytes) : '0 B',
+          disabled: !(rec.tasksBytes > 0),
+        }),
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-prune-events"${busy || storageLoading ? ' disabled' : ''}>Prune Events (500)</button>`,
+        rec.orphanCount > 0
+          ? renderConfirmBtn({
+              action: 'clean-orphans',
+              label: `Clean Orphans (${rec.orphanCount})`,
+              preview: fmtStorageBytes(rec.orphanBytes),
+              disabled: false,
+            })
+          : '',
+        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-refresh"${busy || storageLoading ? ' disabled' : ''}>${storageLoading ? 'Scanning…' : '↻ Refresh'}</button>`,
+        '</div>',
+        '<div class="storage-safety-note">Cleanups skip active &amp; running chats and never delete transcripts or SQLite conversation DBs.</div>',
+        '</section>',
+      ].join('');
+
+      // Leaderboard filtering & sorting
+      const sourceList = storageViewMode === 'flat' ? (Array.isArray(h.flat) ? h.flat : []) : (Array.isArray(h.trees) ? h.trees : []);
+      const q = storageSearch.trim().toLowerCase();
+      let filtered = sourceList.filter((item) => {
+        if (storageSort === 'swarms') {
+          if (storageViewMode === 'flat' ? !item.isChild : !(item.childCount > 0)) return false;
+        } else if (storageSort === 'reclaimable') {
+          if (!(item.reclaimableBytes > 0)) return false;
+        }
+        if (!q) return true;
+        return (
+          String(item.title || '').toLowerCase().includes(q) ||
+          String(item.id || '').toLowerCase().includes(q) ||
+          String(item.role || '').toLowerCase().includes(q)
+        );
+      });
+
+      filtered = [...filtered].sort((a, b) => {
+        if (storageSort === 'reclaimable') {
+          return (b.reclaimableBytes || 0) - (a.reclaimableBytes || 0) || b.totalBytes - a.totalBytes;
+        }
+        if (storageSort === 'oldest') {
+          return (a.lastModifiedMs || Infinity) - (b.lastModifiedMs || Infinity) || b.totalBytes - a.totalBytes;
+        }
+        if (storageSort === 'swarms') {
+          return (b.childBytes || b.totalBytes) - (a.childBytes || a.totalBytes);
+        }
+        return b.totalBytes - a.totalBytes;
+      });
+
+      const maxBytes = filtered.length > 0 ? Math.max(...filtered.map((x) => x.totalBytes || 0), 1) : 1;
+      const shown = storageShowAll ? filtered : filtered.slice(0, 20);
+
+      const rowsHtml = shown.length === 0
+        ? '<div class="storage-empty muted small">No conversations match this filter.</div>'
+        : shown
+            .map((it) => {
+              const expanded = storageExpandedId === it.id;
+              const pctW = Math.max(2, Math.min(100, (it.totalBytes / maxBytes) * 100));
+              const tags = [];
+              if (it.isActive) tags.push('<span class="storage-tag is-active">Active</span>');
+              if (it.isRunning) tags.push('<span class="storage-tag is-ok">Running</span>');
+              if (it.isOrphan) tags.push('<span class="storage-tag is-warn">Orphan</span>');
+              if (storageViewMode === 'trees' && it.childCount > 0) {
+                tags.push(`<span class="storage-tag">${it.childCount} worker${it.childCount === 1 ? '' : 's'}</span>`);
+              } else if (storageViewMode === 'flat' && it.isChild) {
+                tags.push('<span class="storage-tag">Worker</span>');
+              }
+
+              const subLine =
+                storageViewMode === 'trees' && it.childCount > 0
+                  ? `${fmtStorageBytes(it.ownBytes)} main + ${fmtStorageBytes(it.childBytes)} workers · ${fmtShortDate(it.lastModifiedMs)}`
+                  : `DB ${fmtStorageBytes(it.dbBytes)} · Brain ${fmtStorageBytes(it.brainBytes)} · ${fmtShortDate(it.lastModifiedMs)}`;
+
+              let detailHtml = '';
+              if (expanded) {
+                const detailChips = [
+                  `DB ${fmtStorageBytes(it.dbBytes)}`,
+                  `Logs/Steps ${fmtStorageBytes(it.systemBytes)}`,
+                  it.scratchBytes > 0 ? `Scratch ${fmtStorageBytes(it.scratchBytes)}` : '',
+                  it.tasksBytes > 0 ? `Tasks ${fmtStorageBytes(it.tasksBytes)}` : '',
+                  it.mediaBytes > 0 ? `Media ${fmtStorageBytes(it.mediaBytes)}` : '',
+                  it.reclaimableBytes > 0 ? `Reclaimable ${fmtStorageBytes(it.reclaimableBytes)}` : '',
+                ]
+                  .filter(Boolean)
+                  .map((txt) => `<span class="storage-detail-chip">${esc(txt)}</span>`)
+                  .join('');
+
+                const kidsHtml =
+                  Array.isArray(it.topChildren) && it.topChildren.length > 0
+                    ? [
+                        '<div class="storage-children-list">',
+                        '<div class="storage-children-head">Heaviest workers in this session:</div>',
+                        ...it.topChildren.map(
+                          (ch) =>
+                            `<div class="storage-child-row"><span class="storage-child-name">${esc(ch.role ? `[${ch.role}]` : ch.title)} <span class="muted mono">${esc(ch.id.slice(0, 8))}</span></span><span class="mono">${esc(fmtStorageBytes(ch.totalBytes))}</span></div>`
+                        ),
+                        '</div>',
+                      ].join('')
+                    : '';
+
+                detailHtml = [
+                  '<div class="storage-item-detail">',
+                  `<div class="storage-detail-chips">${detailChips}</div>`,
+                  kidsHtml,
+                  '<div class="storage-item-actions">',
+                  `<button type="button" class="update-btn update-btn-ghost" data-storage-copy-id="${esc(it.id)}">Copy ID (${esc(it.id.slice(0, 8))})</button>`,
+                  `<button type="button" class="update-btn update-btn-ghost" data-storage-open-id="${esc(it.id)}">Open Folder</button>`,
+                  '</div>',
+                  '</div>',
+                ].join('');
+              }
+
+              return [
+                `<div class="storage-item${expanded ? ' is-expanded' : ''}">`,
+                `<button type="button" class="storage-item-head" data-storage-expand="${esc(it.id)}" aria-expanded="${expanded ? 'true' : 'false'}">`,
+                '<div class="storage-item-top">',
+                `<span class="storage-item-title">${esc(it.title)}</span>`,
+                `<span class="storage-item-size mono">${esc(fmtStorageBytes(it.totalBytes))}</span>`,
+                '</div>',
+                `<div class="storage-item-sub"><span>${esc(subLine)}</span><span class="storage-item-tags">${tags.join('')}</span></div>`,
+                `<div class="storage-item-bar" aria-hidden="true"><div class="storage-item-bar-fill" style="width:${pctW.toFixed(1)}%"></div></div>`,
+                '</button>',
+                detailHtml,
+                '</div>',
+              ].join('');
+            })
+            .join('');
+
+      const sortChips = [
+        ['largest', 'Largest'],
+        ['reclaimable', 'Reclaimable'],
+        ['oldest', 'Oldest'],
+        ['swarms', 'Swarms'],
+      ]
+        .map(
+          ([k, lbl]) =>
+            `<button type="button" class="budget-chip${storageSort === k ? ' is-active' : ''}" data-storage-sort="${k}">${lbl}</button>`
+        )
+        .join('');
+
+      const leaderboardCard = [
+        '<section class="card settings-card">',
+        '<div class="card-head settings-card-head">',
+        `<span class="plain-label">By conversation (${filtered.length})</span>`,
+        '<div class="segmented" role="group" aria-label="Storage grouping">',
+        `<button type="button" class="seg-btn${storageViewMode === 'trees' ? ' active' : ''}" data-storage-mode="trees">Trees</button>`,
+        `<button type="button" class="seg-btn${storageViewMode === 'flat' ? ' active' : ''}" data-storage-mode="flat">Flat</button>`,
+        '</div>',
+        '</div>',
+        '<div class="storage-controls">',
+        `<div class="budget-chip-row">${sortChips}</div>`,
+        `<input id="storage-search-input" class="handoff-input storage-search" type="search" placeholder="Filter by title, role, or ID…" value="${esc(storageSearch)}">`,
+        '</div>',
+        `<div class="storage-list">${rowsHtml}</div>`,
+        filtered.length > 20
+          ? `<button type="button" class="steps-toggle-btn steps-more-btn" data-settings-action="storage-toggle-all">${storageShowAll ? 'Show top 20' : `Show all (${filtered.length})`}</button>`
+          : '',
+        '</section>',
+      ].join('');
+
+      return `${overviewCard}${leaderboardCard}`;
     }
 
     function isNotifyActive(cfg) {
@@ -342,6 +615,7 @@
         `<button type="button" class="settings-subtab-btn${settingsSection === 'context' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'context' ? 'true' : 'false'}" data-settings-tab="context">Context &amp; Cache</button>`,
         `<button type="button" class="settings-subtab-btn${settingsSection === 'alerts' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'alerts' ? 'true' : 'false'}" data-settings-tab="alerts">Alerts</button>`,
         `<button type="button" class="settings-subtab-btn${settingsSection === 'api' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'api' ? 'true' : 'false'}" data-settings-tab="api">Handoff API</button>`,
+        `<button type="button" class="settings-subtab-btn${settingsSection === 'storage' ? ' is-active' : ''}" role="tab" aria-selected="${settingsSection === 'storage' ? 'true' : 'false'}" data-settings-tab="storage">Storage</button>`,
         '</div>',
       ].join('');
 
@@ -527,35 +801,6 @@
         }),
         '</div>',
         '</section>',
-
-        // Card 4: Always-On Storage Health & Gzip Telemetry
-        '<section class="card settings-card">',
-        '<div class="card-head settings-card-head">',
-        '<span class="plain-label">Storage health</span>',
-        `<span class="settings-badge-pill${storageHealth?.gzipActive ? ' is-ok' : ''}">${
-          storageHealth
-            ? `${esc(fmtStorageBytes(storageHealth.totalBytes))}${storageHealth.gzipActive ? ' · gzip' : ''}`
-            : storageLoading
-              ? 'Scanning…'
-              : 'Always on'
-        }</span>`,
-        '</div>',
-        '<div class="settings-row-desc">Usage cache &amp; archive compress automatically with gzip (~10× smaller NVMe writes). Event logs prune to 500 files.</div>',
-        storageHealth?.buckets
-          ? [
-              '<div class="storage-grid">',
-              `<div class="storage-row"><span class="storage-k">brain/</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.brain?.bytes))}</span></div>`,
-              `<div class="storage-row"><span class="storage-k">conversations/</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.conversations?.bytes))}</span></div>`,
-              `<div class="storage-row"><span class="storage-k">events/ (${storageHealth.buckets.events?.files ?? 0})</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.events?.bytes))}</span></div>`,
-              `<div class="storage-row"><span class="storage-k">sidecar_data</span><span class="storage-v">${esc(fmtStorageBytes(storageHealth.buckets.sidecarData?.bytes))}</span></div>`,
-              '</div>',
-            ].join('')
-          : '',
-        '<div class="settings-actions-row">',
-        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-prune-events"${busy || storageLoading ? ' disabled' : ''}>Prune Events (Keep 500)</button>`,
-        `<button type="button" class="update-btn update-btn-ghost" data-settings-action="storage-refresh"${busy || storageLoading ? ' disabled' : ''}>Refresh Sizes</button>`,
-        '</div>',
-        '</section>',
       ].join('');
 
       const alertsSectionHtml = [
@@ -647,13 +892,15 @@
           ? alertsSectionHtml
           : settingsSection === 'api'
             ? apiSectionHtml
-            : contextSectionHtml;
+            : settingsSection === 'storage'
+              ? buildStorageSectionHtml()
+              : contextSectionHtml;
 
       studioRoot.innerHTML = [
         '<header class="settings-header">',
         '<div class="handoff-studio-title-wrap">',
         '<h2 class="handoff-studio-title">Settings</h2>',
-        '<span class="handoff-studio-sub">Context, cache protection, alerts &amp; Handoff API</span>',
+        '<span class="handoff-studio-sub">Context, cache protection, alerts, Handoff API &amp; storage</span>',
         '</div>',
         statusHtml,
         '</header>',
@@ -703,9 +950,14 @@
       const f = getFetch();
       if (!f) return;
       storageLoading = true;
-      if (tabActive) renderSettings();
+      if (tabActive && settingsSection === 'storage') renderSettings();
       try {
-        const res = await f('/api/storage-health', { method: 'GET' });
+        const convId = getConvId();
+        const qs = [];
+        if (force) qs.push('force=1');
+        if (convId) qs.push(`conversationId=${encodeURIComponent(convId)}`);
+        const url = `/api/storage-health${qs.length ? `?${qs.join('&')}` : ''}`;
+        const res = await f(url, { method: 'GET' });
         const data = await res?.json?.();
         if (data?.ok) {
           storageHealth = data;
@@ -714,8 +966,99 @@
         // Optional feature.
       } finally {
         storageLoading = false;
-        if (tabActive) renderSettings();
+        if (tabActive && settingsSection === 'storage') renderSettings();
       }
+    }
+
+    async function runStorageCleanup(kind) {
+      const f = getFetch();
+      if (!f || busy || storageLoading) return;
+      const routeMap = {
+        'clean-scratch': ['/api/storage-health/clean-scratch', 'Clearing old scratch & sandbox…'],
+        'clean-tasks': ['/api/storage-health/clean-tasks', 'Clearing old task logs…'],
+        'clean-orphans': ['/api/storage-health/clean-orphans', 'Cleaning verified orphans…'],
+      };
+      const spec = routeMap[kind];
+      if (!spec) return;
+      storageConfirmAction = '';
+      busy = true;
+      statusNote = spec[1];
+      statusTone = '';
+      renderSettings();
+      try {
+        const res = await f(spec[0], {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: getConvId() }),
+        });
+        const data = await res?.json?.();
+        if (data?.health) storageHealth = data.health;
+        if (data?.ok) {
+          const freed = Number(data?.cleaned?.removedBytes) || 0;
+          statusNote = freed > 0 ? `Freed ${fmtStorageBytes(freed)}` : 'Nothing eligible to remove';
+          statusTone = 'ok';
+        } else {
+          statusNote = data?.error || 'Cleanup failed';
+          statusTone = 'err';
+        }
+      } catch {
+        statusNote = 'Cleanup failed';
+        statusTone = 'err';
+      } finally {
+        busy = false;
+        renderSettings();
+      }
+    }
+
+    async function copyConversationId(id) {
+      if (!id) return;
+      let ok = false;
+      try {
+        if (win.navigator?.clipboard?.writeText) {
+          await win.navigator.clipboard.writeText(id);
+          ok = true;
+        }
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        const f = getFetch();
+        if (f) {
+          try {
+            const res = await f('/api/handoff/copy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: id }),
+            });
+            const data = await res?.json?.();
+            ok = Boolean(data?.ok);
+          } catch {
+            ok = false;
+          }
+        }
+      }
+      statusNote = ok ? `Copied ${id.slice(0, 8)}` : 'Copy failed';
+      statusTone = ok ? 'ok' : 'err';
+      renderSettings();
+    }
+
+    async function openStorageFolder(id) {
+      const f = getFetch();
+      if (!f || !id) return;
+      try {
+        const res = await f('/api/storage-health/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: id }),
+        });
+        const data = await res?.json?.();
+        statusNote = data?.ok ? `Opened ${id.slice(0, 8)}` : data?.error || 'Could not open folder';
+        statusTone = data?.ok ? 'ok' : 'err';
+      } catch {
+        statusNote = 'Could not open folder';
+        statusTone = 'err';
+      }
+      renderSettings();
     }
 
     async function pruneStorageEvents() {
@@ -726,7 +1069,11 @@
       statusTone = '';
       renderSettings();
       try {
-        const res = await f('/api/storage-health/prune-events', { method: 'POST' });
+        const res = await f('/api/storage-health/prune-events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: getConvId() }),
+        });
         const data = await res?.json?.();
         if (data?.health) storageHealth = data.health;
         if (data?.ok) {
@@ -750,9 +1097,12 @@
       tabActive = true;
       statusNote = '';
       statusTone = '';
+      storageConfirmAction = '';
       void ensureBudgetLoaded();
       void ensureApiConfigLoaded();
-      void ensureStorageHealthLoaded(false);
+      if (settingsSection === 'storage') {
+        void ensureStorageHealthLoaded(false);
+      }
       renderSettings();
     }
 
@@ -998,14 +1348,95 @@
       const btn = e?.target?.closest?.('button');
       if (!btn) return;
       const subtab = btn.getAttribute('data-settings-tab');
-      if (subtab && (subtab === 'context' || subtab === 'alerts' || subtab === 'api')) {
+      if (subtab && (subtab === 'context' || subtab === 'alerts' || subtab === 'api' || subtab === 'storage')) {
         if (settingsSection !== subtab) {
           settingsSection = subtab;
+          storageConfirmAction = '';
+          if (subtab === 'storage') {
+            void ensureStorageHealthLoaded(false);
+          }
           renderSettings();
         }
         return;
       }
+
+      const storageMode = btn.getAttribute('data-storage-mode');
+      if (storageMode && (storageMode === 'trees' || storageMode === 'flat')) {
+        if (storageViewMode !== storageMode) {
+          storageViewMode = storageMode;
+          storageExpandedId = '';
+          renderSettings();
+        }
+        return;
+      }
+
+      const storageSortNext = btn.getAttribute('data-storage-sort');
+      if (storageSortNext) {
+        if (storageSort !== storageSortNext) {
+          storageSort = storageSortNext;
+          storageShowAll = false;
+          renderSettings();
+        }
+        return;
+      }
+
+      const expandId = btn.getAttribute('data-storage-expand');
+      if (expandId) {
+        storageExpandedId = storageExpandedId === expandId ? '' : expandId;
+        renderSettings();
+        return;
+      }
+
+      const copyId = btn.getAttribute('data-storage-copy-id');
+      if (copyId) {
+        void copyConversationId(copyId);
+        return;
+      }
+
+      const openId = btn.getAttribute('data-storage-open-id');
+      if (openId) {
+        void openStorageFolder(openId);
+        return;
+      }
+
       const action = btn.getAttribute('data-settings-action');
+      if (action === 'storage-toggle-all') {
+        storageShowAll = !storageShowAll;
+        renderSettings();
+        return;
+      }
+      if (action === 'storage-arm-clean-scratch') {
+        storageConfirmAction = 'clean-scratch';
+        renderSettings();
+        return;
+      }
+      if (action === 'storage-arm-clean-tasks') {
+        storageConfirmAction = 'clean-tasks';
+        renderSettings();
+        return;
+      }
+      if (action === 'storage-arm-clean-orphans') {
+        storageConfirmAction = 'clean-orphans';
+        renderSettings();
+        return;
+      }
+      if (action === 'storage-cancel-confirm') {
+        storageConfirmAction = '';
+        renderSettings();
+        return;
+      }
+      if (action === 'storage-confirm-clean-scratch') {
+        void runStorageCleanup('clean-scratch');
+        return;
+      }
+      if (action === 'storage-confirm-clean-tasks') {
+        void runStorageCleanup('clean-tasks');
+        return;
+      }
+      if (action === 'storage-confirm-clean-orphans') {
+        void runStorageCleanup('clean-orphans');
+        return;
+      }
       if (action === 'test-alert') {
         void sendTestAlert('warn');
         return;
@@ -1106,6 +1537,36 @@
       void patchBudget(patch);
     }
 
+    function updateStorageHover(catKey) {
+      const next = catKey || '';
+      if (next === storageHoveredCat) return;
+      storageHoveredCat = next;
+      const fillEl = doc.getElementById('storage-bar-fill');
+      const capEl = doc.getElementById('storage-seg-caption');
+      if (fillEl) {
+        if (next) fillEl.setAttribute('data-has-hover', 'true');
+        else fillEl.removeAttribute('data-has-hover');
+        for (const child of Array.from(fillEl.children)) {
+          child.classList.toggle('is-hovered', Boolean(next && child.getAttribute('data-storage-cat') === next));
+        }
+      }
+      if (capEl && storageHealth) {
+        capEl.innerHTML = buildStorageCaptionHtml(storageHealth, next);
+      }
+    }
+
+    function onStudioPointerOver(e) {
+      const seg = e?.target?.closest?.('.storage-seg[data-storage-cat]');
+      if (seg) updateStorageHover(seg.getAttribute('data-storage-cat'));
+    }
+
+    function onStudioPointerOut(e) {
+      const outSeg = e?.target?.closest?.('.storage-seg[data-storage-cat]');
+      if (!outSeg) return;
+      const nextSeg = e?.relatedTarget?.closest?.('.storage-seg[data-storage-cat]');
+      updateStorageHover(nextSeg ? nextSeg.getAttribute('data-storage-cat') : '');
+    }
+
     function onStudioInput(e) {
       const target = e?.target;
       if (!target) return;
@@ -1114,6 +1575,18 @@
         keepAlivePromptDirty = true;
       } else if (target.id === 'settings-api-key-input') {
         apiKeyDraft = String(target.value || '');
+      } else if (target.id === 'storage-search-input') {
+        storageSearch = String(target.value || '');
+        storageShowAll = false;
+        const pos = target.selectionStart;
+        renderSettings();
+        const nextInput = doc.getElementById('storage-search-input');
+        if (nextInput) {
+          nextInput.focus?.();
+          if (typeof pos === 'number' && typeof nextInput.setSelectionRange === 'function') {
+            nextInput.setSelectionRange(pos, pos);
+          }
+        }
       }
     }
 
@@ -1123,6 +1596,8 @@
     studioRoot?.addEventListener('click', onStudioClick);
     studioRoot?.addEventListener('change', onStudioChange);
     studioRoot?.addEventListener('input', onStudioInput);
+    studioRoot?.addEventListener('pointerover', onStudioPointerOver);
+    studioRoot?.addEventListener('pointerout', onStudioPointerOut);
 
     function sync(budget, keepAlive = null) {
       if (destroyed) return;
@@ -1136,8 +1611,9 @@
         const editingInput =
           activeId === 'settings-ka-prompt' ||
           activeId === 'settings-api-key-input' ||
-          activeId === 'settings-api-model-select';
-        if (!editingInput) {
+          activeId === 'settings-api-model-select' ||
+          activeId === 'storage-search-input';
+        if (!editingInput && settingsSection !== 'storage') {
           renderSettings();
         }
       }
@@ -1153,6 +1629,8 @@
       studioRoot?.removeEventListener('click', onStudioClick);
       studioRoot?.removeEventListener('change', onStudioChange);
       studioRoot?.removeEventListener('input', onStudioInput);
+      studioRoot?.removeEventListener('pointerover', onStudioPointerOver);
+      studioRoot?.removeEventListener('pointerout', onStudioPointerOut);
     }
 
     return {

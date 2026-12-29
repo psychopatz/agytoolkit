@@ -7,7 +7,7 @@
  */
 import { execFile } from 'node:child_process';
 import { accessSync, constants, readFileSync, readdirSync, statSync } from 'node:fs';
-import { lstat, readdir, unlink } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +53,13 @@ import {
   readConversationLiveIndex,
   readConversationSpeedStats,
 } from './stats-sqlite.mjs';
+import {
+  cleanOldScratchDirs,
+  cleanOldTaskLogs,
+  cleanOrphanStorage,
+  openConversationFolder,
+  scanStorageHealth,
+} from './storage-health.mjs';
 import { createQuotaTracer } from './quota-trace.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -739,105 +746,113 @@ export function createMonitorService(options = {}) {
   }
 
   let storageHealthCache = { atMs: 0, data: null };
+  const storageDirCache = new Map();
 
-  async function measureDirBytes(rootDir, maxEntries = 20_000) {
-    let bytes = 0;
-    let files = 0;
-    let truncated = false;
-    const stack = [rootDir];
-    while (stack.length > 0) {
-      const cur = stack.pop();
-      let entries;
-      try {
-        entries = await readdir(cur, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const ent of entries) {
-        if (files >= maxEntries) {
-          truncated = true;
-          return { bytes, files, truncated };
-        }
-        const full = join(cur, ent.name);
-        if (ent.isDirectory()) {
-          stack.push(full);
-        } else if (ent.isFile()) {
-          try {
-            const st = await lstat(full);
-            bytes += st.size;
-            files += 1;
-          } catch {
-            // Skip transient file.
-          }
-        }
-      }
-    }
-    return { bytes, files, truncated };
+  function resolveStorageContext(data = {}) {
+    const dirs = resolveAppDataDirs();
+    const paths = resolveStatsPaths({
+      antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
+      dataDir: options.statsDataDir || options.executableDataDir || undefined,
+      homeDir: options.homeDir,
+    });
+    const eventsDir =
+      options.eventsDir ||
+      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+    const activeConvId = String(data?.conversationId || getDefaultConversationId() || '').trim();
+    return { paths, eventsDir, activeConvId };
   }
 
-  async function handleStorageHealthGet(force = false) {
+  async function handleStorageHealthGet(forceOrData = false) {
+    const force =
+      typeof forceOrData === 'boolean'
+        ? forceOrData
+        : forceOrData?.force === true || forceOrData?.force === '1' || forceOrData?.force === 'true';
+    const dataArg = forceOrData && typeof forceOrData === 'object' ? forceOrData : {};
     const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
     if (!force && storageHealthCache.data && nowMs - storageHealthCache.atMs < 45_000) {
       return storageHealthCache.data;
     }
-    const dirs = resolveAppDataDirs();
-    const paths = resolveStatsPaths({
-      antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
-      dataDir: options.statsDataDir || options.executableDataDir || undefined,
-      homeDir: options.homeDir,
-    });
-    const eventsDir =
-      options.eventsDir ||
-      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
-
-    const [brain, conversations, events, sidecarData] = await Promise.all([
-      measureDirBytes(paths.brainDir, 12_000),
-      measureDirBytes(paths.conversationsDir, 8_000),
-      measureDirBytes(eventsDir, 8_000),
-      measureDirBytes(paths.dataDir, 1_000),
-    ]);
-
-    const gzActive = (() => {
-      try {
-        return Boolean(statSync(paths.cachePath).isFile() || statSync(paths.archivePath).isFile());
-      } catch {
-        return false;
-      }
-    })();
-
-    const data = {
-      ok: true,
+    const { paths, eventsDir, activeConvId } = resolveStorageContext(dataArg);
+    const result = await scanStorageHealth({
       antigravityDir: paths.antigravityDir,
-      gzipActive: gzActive,
-      buckets: {
-        brain,
-        conversations,
-        events,
-        sidecarData,
-      },
-      totalBytes: brain.bytes + conversations.bytes + events.bytes + sidecarData.bytes,
-      measuredAtMs: nowMs,
-    };
-    storageHealthCache = { atMs: nowMs, data };
-    return data;
+      brainDir: paths.brainDir,
+      conversationsDir: paths.conversationsDir,
+      summariesDbPath: paths.summariesDbPath,
+      dataDir: paths.dataDir,
+      eventsDir,
+      activeConvId,
+      dirCache: storageDirCache,
+      now: options.now,
+    });
+    storageHealthCache = { atMs: nowMs, data: result };
+    return result;
   }
 
-  async function handleStoragePruneEvents() {
-    const dirs = resolveAppDataDirs();
-    const paths = resolveStatsPaths({
-      antigravityDir: options.statsAntigravityDir || dirs[0] || undefined,
-      dataDir: options.statsDataDir || options.executableDataDir || undefined,
-      homeDir: options.homeDir,
-    });
-    const eventsDir =
-      options.eventsDir ||
-      join(paths.antigravityDir, 'sidecar_data', 'context-monitor', 'monitor', 'events');
+  async function handleStoragePruneEvents(data = {}) {
+    const { eventsDir } = resolveStorageContext(data);
     const pruned = await pruneSidecarEventsDir(eventsDir, {
       maxFiles: options.eventsMaxFiles ?? DEFAULT_EVENTS_MAX_FILES,
       fsPromises: options.eventsFsPromises,
     });
-    const health = await handleStorageHealthGet(true);
+    const health = await handleStorageHealthGet({ ...data, force: true });
     return { ok: !pruned.error, pruned, health };
+  }
+
+  async function handleStorageCleanScratch(data = {}) {
+    const { paths, activeConvId } = resolveStorageContext(data);
+    const cleaned = await cleanOldScratchDirs({
+      antigravityDir: paths.antigravityDir,
+      brainDir: paths.brainDir,
+      summariesDbPath: paths.summariesDbPath,
+      activeConvId,
+      minAgeDays: data?.minAgeDays,
+      now: options.now,
+    });
+    storageDirCache.clear();
+    const health = await handleStorageHealthGet({ ...data, force: true });
+    return { ok: Boolean(cleaned.ok), cleaned, health };
+  }
+
+  async function handleStorageCleanTasks(data = {}) {
+    const { paths, activeConvId } = resolveStorageContext(data);
+    const cleaned = await cleanOldTaskLogs({
+      antigravityDir: paths.antigravityDir,
+      brainDir: paths.brainDir,
+      summariesDbPath: paths.summariesDbPath,
+      activeConvId,
+      minAgeDays: data?.minAgeDays,
+      now: options.now,
+    });
+    storageDirCache.clear();
+    const health = await handleStorageHealthGet({ ...data, force: true });
+    return { ok: Boolean(cleaned.ok), cleaned, health };
+  }
+
+  async function handleStorageCleanOrphans(data = {}) {
+    const { paths, activeConvId } = resolveStorageContext(data);
+    const cleaned = await cleanOrphanStorage({
+      antigravityDir: paths.antigravityDir,
+      brainDir: paths.brainDir,
+      conversationsDir: paths.conversationsDir,
+      summariesDbPath: paths.summariesDbPath,
+      activeConvId,
+      minAgeHours: data?.minAgeHours,
+      now: options.now,
+    });
+    storageDirCache.clear();
+    const health = await handleStorageHealthGet({ ...data, force: true });
+    return { ok: Boolean(cleaned.ok), error: cleaned.error || '', cleaned, health };
+  }
+
+  function handleStorageOpenFolder(data = {}) {
+    const { paths } = resolveStorageContext(data);
+    return openConversationFolder({
+      antigravityDir: paths.antigravityDir,
+      brainDir: paths.brainDir,
+      conversationId: String(data?.conversationId || '').trim(),
+      platform: options.platform,
+      spawnFn: options.openFolderSpawnFn,
+    });
   }
 
   async function handleWatchdogCancel(data = {}) {
@@ -1961,6 +1976,10 @@ export function createMonitorService(options = {}) {
     handleUpdateDismiss,
     handleStorageHealthGet,
     handleStoragePruneEvents,
+    handleStorageCleanScratch,
+    handleStorageCleanTasks,
+    handleStorageCleanOrphans,
+    handleStorageOpenFolder,
     handleWatchdogCancel,
     handleCompactionRescueAnchor,
     destroy,

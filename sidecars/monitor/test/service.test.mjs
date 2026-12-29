@@ -1357,6 +1357,58 @@ test('service exposes storage health, compaction rescue anchor, watchdog cancel,
       assert.equal(health.ok, true);
       assert.equal(health.buckets.events.files, 1);
       assert.ok(health.totalBytes > 0);
+      assert.ok(Array.isArray(health.categories));
+      assert.ok(Array.isArray(health.trees));
+      assert.ok(Array.isArray(health.flat));
+      assert.equal(health.flat.length, 2);
+
+      // Safe temp cleaners respect activeConvId and minAgeDays, and openFolder validates UUIDs
+      const oldId = '77770000-0000-0000-0000-000000000099';
+      const oldScratch = join(appData, 'brain', oldId, 'scratch');
+      const oldTasks = join(appData, 'brain', oldId, '.system_generated', 'tasks');
+      mkdirSync(oldScratch, { recursive: true });
+      mkdirSync(oldTasks, { recursive: true });
+      writeFileSync(join(oldScratch, 'tmp.bin'), 'x'.repeat(2048));
+      writeFileSync(join(oldTasks, 'task-1.log'), 'y'.repeat(1024));
+      writeFileSync(join(oldTasks, 'keep.txt'), 'keep');
+
+      const futureNow = () => Date.now() + 10 * 24 * 3600 * 1000;
+      const svcClean = createMonitorService({
+        baseDir: MONITOR_DIR,
+        appDataDirs: [appData],
+        statsAntigravityDir: appData,
+        statsDataDir: join(appData, 'sidecar_data', 'context-monitor', 'monitor', 'data'),
+        eventsDir,
+        budgetConfigPath: join(dir, 'budget2.json'),
+        getTitle: () => 'Clean Test',
+        enableGitDrift: false,
+        now: futureNow,
+        openFolderSpawnFn: (cmd, args) => {
+          return { cmd, args, unref() {} };
+        },
+      });
+      try {
+        const hBefore = await svcClean.handleStorageHealthGet({ force: true, conversationId: convId });
+        assert.ok(hBefore.reclaimable.scratchBytes >= 2048);
+        assert.ok(hBefore.reclaimable.tasksBytes >= 1024);
+
+        const scrRes = await svcClean.handleStorageCleanScratch({ conversationId: convId });
+        assert.equal(scrRes.ok, true);
+        assert.ok(scrRes.cleaned.removedBytes >= 2048);
+        assert.equal(scrRes.health.reclaimable.scratchBytes, 0);
+
+        const tskRes = await svcClean.handleStorageCleanTasks({ conversationId: convId });
+        assert.equal(tskRes.ok, true);
+        assert.ok(tskRes.cleaned.removedBytes >= 1024);
+        assert.equal(tskRes.health.reclaimable.tasksBytes, 0);
+
+        const openBad = svcClean.handleStorageOpenFolder({ conversationId: '../etc' });
+        assert.equal(openBad.ok, false);
+        const openOk = svcClean.handleStorageOpenFolder({ conversationId: oldId });
+        assert.equal(openOk.ok, true);
+      } finally {
+        svcClean.destroy();
+      }
     } finally {
       svc.destroy();
     }

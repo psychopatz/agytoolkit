@@ -748,7 +748,7 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .storage-row {
@@ -761,11 +761,14 @@ body {
   border: 1px solid var(--cm-border-subtle);
   background: var(--cm-surface-subtle);
   font-size: 11px;
+  min-width: 0;
 }
 
 .storage-k {
   color: var(--cm-ink-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .storage-v {
@@ -773,6 +776,323 @@ body {
   font-weight: 600;
   color: var(--cm-ink-primary);
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.storage-head-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.storage-bar-track {
+  height: 8px;
+  width: 100%;
+  border-radius: 9999px;
+  background: var(--cm-surface-track);
+  overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  margin-top: 4px;
+}
+
+.storage-bar-fill {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+.storage-seg {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  height: 100%;
+  flex: 1 1 0%;
+  min-width: 4px;
+  border-radius: 0;
+  cursor: help;
+  transition: opacity 0.14s ease, filter 0.14s ease;
+}
+
+.storage-seg:first-child {
+  border-top-left-radius: 9999px;
+  border-bottom-left-radius: 9999px;
+}
+
+.storage-seg:last-child {
+  border-top-right-radius: 9999px;
+  border-bottom-right-radius: 9999px;
+}
+
+.storage-seg-conversations_db,
+.storage-dot-conversations_db {
+  background: var(--cm-seg-assistant);
+}
+
+.storage-seg-system_logs,
+.storage-dot-system_logs {
+  background: var(--cm-seg-tool);
+}
+
+.storage-seg-scratch_sandbox,
+.storage-dot-scratch_sandbox {
+  background: var(--cm-seg-system);
+}
+
+.storage-seg-task_logs,
+.storage-dot-task_logs {
+  background: var(--cm-seg-subagent);
+}
+
+.storage-seg-media_sidecar,
+.storage-dot-media_sidecar {
+  background: var(--cm-seg-checkpoint);
+}
+
+.storage-bar-fill[data-has-hover="true"] .storage-seg:not(.is-hovered) {
+  opacity: 0.32;
+}
+
+.storage-seg.is-hovered {
+  opacity: 1;
+  filter: brightness(1.1);
+}
+
+.storage-seg-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--cm-ink-muted);
+  line-height: 1.35;
+  min-height: 16px;
+}
+
+.storage-seg-caption strong {
+  color: var(--cm-ink-primary);
+}
+
+.storage-cap-reclaim {
+  color: var(--cm-guide-heavy-text);
+  font-weight: 600;
+}
+
+.storage-safety-note {
+  margin-top: 7px;
+  font-size: 10.5px;
+  color: var(--cm-ink-muted);
+  line-height: 1.35;
+}
+
+.storage-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 0 8px;
+}
+
+.storage-search {
+  font-size: 11px;
+  padding: 5px 8px;
+}
+
+.storage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 2px;
+}
+
+.storage-empty {
+  padding: 12px 4px;
+  text-align: center;
+}
+
+.storage-item {
+  border-radius: 7px;
+  border: 1px solid var(--cm-border-subtle);
+  background: var(--cm-surface-subtle);
+  overflow: hidden;
+}
+
+.storage-item.is-expanded {
+  border-color: var(--cm-accent-primary);
+}
+
+.storage-item-head {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  padding: 7px 9px;
+  text-align: left;
+  color: var(--cm-ink-primary);
+  font-family: var(--cm-font);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.storage-item-head:hover {
+  background: var(--cm-surface-card);
+}
+
+.storage-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.storage-item-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.storage-item-size {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cm-ink-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.storage-item-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 10.5px;
+  color: var(--cm-ink-muted);
+}
+
+.storage-item-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.storage-tag {
+  font-family: var(--cm-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background: var(--cm-surface-card);
+  border: 1px solid var(--cm-border-subtle);
+  color: var(--cm-ink-muted);
+}
+
+.storage-tag.is-active {
+  border-color: var(--cm-accent-primary);
+  background: var(--cm-accent-primary-tint);
+  color: var(--cm-accent-primary);
+}
+
+.storage-tag.is-ok {
+  border-color: var(--cm-reused);
+  background: var(--cm-reused-tint);
+  color: var(--cm-reused-text);
+}
+
+.storage-tag.is-warn {
+  border-color: var(--cm-guide-heavy-border);
+  background: var(--cm-guide-heavy-bg);
+  color: var(--cm-guide-heavy-text);
+}
+
+.storage-item-bar {
+  height: 3px;
+  width: 100%;
+  border-radius: 9999px;
+  background: var(--cm-surface-track);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.storage-item-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--cm-accent-primary);
+}
+
+.storage-item-detail {
+  padding: 7px 9px 8px;
+  border-top: 1px solid var(--cm-border-subtle);
+  background: var(--cm-surface-card);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.storage-detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.storage-detail-chip {
+  font-family: var(--cm-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--cm-surface-subtle);
+  color: var(--cm-ink-muted);
+}
+
+.storage-children-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.storage-children-head {
+  font-size: 10.5px;
+  color: var(--cm-ink-muted);
+  font-weight: 600;
+}
+
+.storage-child-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+}
+
+.storage-child-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.storage-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.update-btn-danger {
+  background: var(--cm-status-error);
+  color: var(--cm-surface-card);
+  border-color: var(--cm-status-error);
 }
 
 /* Compact Single-Line Horizontal Bar Account Quota Card */

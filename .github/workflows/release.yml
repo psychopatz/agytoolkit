@@ -99,6 +99,7 @@ jobs:
              sidecars/monitor/stats-ui.js \
              sidecars/monitor/stats-worker.mjs \
              sidecars/monitor/stats.css \
+             sidecars/monitor/storage-health.mjs \
              sidecars/monitor/styles.css \
              sidecars/monitor/ui-utils.js \
              sidecars/monitor/updater-ui.js \
