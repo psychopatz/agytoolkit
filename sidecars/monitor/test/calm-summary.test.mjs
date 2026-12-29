@@ -1098,24 +1098,64 @@ test('segmented Chat space bar supports hover-only tooltips, hover dimming, clic
     assert.equal(pills[0].classList.contains('is-active'), true);
     assert.equal(ctxBar.children.length, 5);
 
-    // Chart defaults to Breakdown stacked mode when categoryBreakdown exists, shows individualized percentages on hover, and toggles to Cache
-    const modeToggle = doc.getElementById('chart-mode-toggle');
+    // Unified Breakdown + Cache chart renders all 3 Settings styles (frost_rail, minimal_rail, prefix_cut) without separate tab toggle
     const chartLegend = doc.getElementById('chart-legend');
-    assert.equal(modeToggle.classList.contains('hidden'), false);
-    assert.equal(chartLegend.classList.contains('hidden'), true);
+    const chartStage = doc.getElementById('chart-stage');
+    const chartWrap = doc.getElementById('chart-wrap');
+    assert.equal(doc.getElementById('chart-mode-toggle'), null);
+    assert.equal(chartWrap.getAttribute('data-chart-style'), 'frost_rail');
+    assert.equal(chartStage.classList.contains('has-cache-rail'), true);
+    assert.ok(chartLegend.innerHTML.includes('fresh-hatch'));
+
     const bar3 = doc.querySelector('.bar-col[data-turn="3"]');
     assert.equal(bar3.querySelector('.seg-reused').style.display, 'none');
     assert.equal(bar3.querySelector('.seg-cat.seg-tool_results').style.display, '');
+    assert.equal(bar3.querySelector('.bar-fresh-overlay').style.display, '');
+    assert.equal(bar3.querySelector('.bar-cached-veil').style.display, 'none');
+    assert.equal(bar3.querySelector('.bar-cache-rail').className, 'bar-cache-rail is-hit');
     dispatchPointer(bar3, 'pointerover', { clientX: 200, clientY: 320 });
     assert.ok(tip.innerHTML.includes('Tool Results'));
     assert.ok(tip.innerHTML.includes('60.9%'));
     assert.ok(tip.innerHTML.includes('Assistant'));
     assert.ok(tip.innerHTML.includes('22.4%'));
 
-    doc.getElementById('chart-mode-cache').dispatchEvent(new dom.DomEvent('click', { bubbles: true, cancelable: true }));
-    assert.equal(chartLegend.classList.contains('hidden'), false);
-    assert.equal(bar3.querySelector('.seg-reused').style.display, '');
-    assert.equal(bar3.querySelector('.seg-cat.seg-tool_results').style.display, 'none');
+    // Minimal Rail style hides hatch overlay while keeping 3px cache rail + cold miss beacon
+    const coldStep2 = makeStep(2, {
+      totalContext: 180_000,
+      cacheReadTokens: 18_000,
+      freshTokens: 162_000,
+      cacheHitPct: 10,
+      delta: 156_000,
+      categoryDeltas: { tool_results: 140_000, assistant: 16_000 },
+      categoryBreakdown: { tool_results: 140_000, system_tools: 24_000, assistant: 16_000 },
+    });
+    app.render({
+      ...baseSnap,
+      budget: { config: { chartCacheStyle: 'minimal_rail' } },
+      steps: [baseSnap.steps[0], coldStep2, baseSnap.steps[2]],
+    });
+    assert.equal(chartWrap.getAttribute('data-chart-style'), 'minimal_rail');
+    assert.equal(chartStage.classList.contains('has-cache-rail'), true);
+    const bar2Min = doc.querySelector('.bar-col[data-turn="2"]');
+    assert.equal(bar2Min.classList.contains('bar-cache-miss'), true);
+    assert.equal(bar2Min.querySelector('.bar-fresh-overlay').style.display, 'none');
+    assert.equal(bar2Min.querySelector('.bar-cache-rail').className, 'bar-cache-rail is-miss');
+
+    // Prefix Cut-Line style shows cached prefix veil + horizon line and hides bottom rail
+    app.render({
+      ...baseSnap,
+      budget: { config: { chartCacheStyle: 'prefix_cut' } },
+      steps: [baseSnap.steps[0], coldStep2, baseSnap.steps[2]],
+    });
+    assert.equal(chartWrap.getAttribute('data-chart-style'), 'prefix_cut');
+    assert.equal(chartStage.classList.contains('has-cache-rail'), false);
+    assert.ok(chartLegend.innerHTML.includes('prefix-cut'));
+    const bar3Cut = doc.querySelector('.bar-col[data-turn="3"]');
+    assert.equal(bar3Cut.querySelector('.bar-cached-veil').style.display, '');
+    assert.equal(bar3Cut.querySelector('.bar-cache-rail').style.display, 'none');
+
+    // Restore baseSnap for Spikes check
+    app.render(baseSnap);
 
     // Spikes filter button filters Recent replies down to notable turns (delta >= 5k: turns 1 & 2, excluding turn 3 with +400)
     const spikesBtn = doc.getElementById('steps-spikes-btn');

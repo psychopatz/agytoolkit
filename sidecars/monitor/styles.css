@@ -2852,52 +2852,6 @@ body {
 }
 
 /* Trend Chart Card */
-.chart-head-right {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-}
-
-.chart-mode-toggle {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px;
-  border-radius: 6px;
-  border: 1px solid var(--cm-border-subtle);
-  background: var(--cm-surface-subtle);
-}
-
-.chart-mode-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--cm-ink-muted);
-  font-family: var(--cm-font);
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1.3;
-  padding: 2px 7px;
-  border-radius: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.chart-mode-btn:hover {
-  color: var(--cm-ink-primary);
-}
-
-.chart-mode-btn.is-active {
-  background: var(--cm-surface-card);
-  color: var(--cm-ink-primary);
-}
-
-.chart-mode-btn:focus-visible {
-  outline: 2px solid var(--cm-focus-ring);
-  outline-offset: 1px;
-}
-
 .legend-inline {
   display: flex;
   align-items: center;
@@ -2922,12 +2876,44 @@ body {
   flex-shrink: 0;
 }
 
-.swatch.reused {
+.swatch.reused,
+.swatch.hit {
   background: var(--cm-reused);
 }
 
 .swatch.fresh {
   background: var(--cm-fresh-input);
+}
+
+.swatch.partial {
+  background: var(--cm-guide-heavy);
+}
+
+.swatch.miss {
+  background: var(--cm-status-error);
+}
+
+.swatch.fresh-hatch {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.55) 0 2px,
+    rgba(96, 165, 250, 0.35) 2px 4px
+  );
+  border: 1px solid var(--cm-border-subtle);
+}
+
+.swatch.prefix-cut {
+  background: linear-gradient(
+    to bottom,
+    var(--cm-seg-tool) 0 44%,
+    var(--cm-ink-primary) 44% 56%,
+    var(--cm-surface-track) 56% 100%
+  );
+  border: 1px solid var(--cm-border-subtle);
+}
+
+.chart-stage.has-cache-rail .chart-x {
+  margin-top: 5px;
 }
 
 .chart-stage {
@@ -3025,11 +3011,41 @@ body {
 }
 
 .bar-col.bar-cat-dim {
-  opacity: 0.24;
+  opacity: 0.36;
 }
 
 .bar-col.bar-cat-match {
   background: var(--cm-accent-primary-tint);
+}
+
+.bar-col.bar-cache-miss {
+  background: var(--cm-status-error-bg);
+}
+
+.bar-col.bar-cache-miss .bar-stack {
+  box-shadow: inset 0 2px 0 0 var(--cm-status-error);
+}
+
+.bar-cache-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 3px;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.bar-cache-rail.is-hit {
+  background: var(--cm-reused);
+}
+
+.bar-cache-rail.is-partial {
+  background: var(--cm-guide-heavy);
+}
+
+.bar-cache-rail.is-miss {
+  background: var(--cm-status-error);
 }
 
 .bar-markers {
@@ -3061,12 +3077,44 @@ body {
 }
 
 .bar-stack {
+  position: relative;
   width: 100%;
   display: flex;
   flex-direction: column-reverse;
   border-radius: 3px 3px 0 0;
   overflow: hidden;
   min-height: 3px;
+}
+
+.bar-fresh-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.34) 0 2px,
+    rgba(0, 0, 0, 0.14) 2px 4px
+  );
+  border-bottom: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.bar-cached-veil {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+  background: rgba(255, 255, 255, 0.34);
+  border-top: 1px solid rgba(29, 31, 33, 0.72);
+}
+
+:root[data-theme="dark"] .bar-cached-veil {
+  background: rgba(19, 21, 25, 0.4);
+  border-top: 1px solid rgba(255, 255, 255, 0.85);
 }
 
 .seg-reused {

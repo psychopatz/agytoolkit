@@ -16,6 +16,23 @@
     { sec: 600, label: '10m' },
   ];
   const SWARM_BUDGET_PRESETS = [5, 15, 30, 50];
+  const CHART_STYLE_PRESETS = [
+    {
+      key: 'frost_rail',
+      label: 'Frost + Rail',
+      desc: 'Category stack + translucent diagonal hatch over fresh tokens + 3px cache-health rail.',
+    },
+    {
+      key: 'minimal_rail',
+      label: 'Minimal Rail',
+      desc: 'Solid category bars with zero hatch texture + 3px green/amber/coral baseline rail.',
+    },
+    {
+      key: 'prefix_cut',
+      label: 'Prefix Cut-Line',
+      desc: 'Calmer cached prefix below a crisp horizon line, full-brightness fresh tokens above.',
+    },
+  ];
   const API_MODELS = [
     'gemini-2.5-flash',
     'gemini-flash-latest',
@@ -587,6 +604,16 @@
         return `<button type="button" class="budget-chip${active}" data-swarm-budget="${usd}"${busy ? ' disabled' : ''}>\$${usd}</button>`;
       }).join('');
 
+      const activeChartStyle = CHART_STYLE_PRESETS.some((p) => p.key === cfg.chartCacheStyle)
+        ? cfg.chartCacheStyle
+        : 'frost_rail';
+      const activeChartStyleMeta =
+        CHART_STYLE_PRESETS.find((p) => p.key === activeChartStyle) || CHART_STYLE_PRESETS[0];
+      const chartStyleButtons = CHART_STYLE_PRESETS.map(({ key, label }) => {
+        const active = activeChartStyle === key ? ' is-active' : '';
+        return `<button type="button" class="budget-chip${active}" data-chart-style="${esc(key)}"${busy ? ' disabled' : ''}>${esc(label)}</button>`;
+      }).join('');
+
       const kaBadge = resolveKeepAlivePill(cfg, currentKeepAlive);
       const kaCanReset = Boolean(
         currentKeepAlive &&
@@ -646,6 +673,13 @@
         `<span class="settings-row-desc">Fires at ${esc(fmtK(cfg.warnTokens))} (${Math.round(cfg.warnRatio * 100)}% of target)</span>`,
         '</div>',
         `<div class="budget-chip-row">${warnButtons}</div>`,
+        '</div>',
+        '<div class="settings-control-row">',
+        '<div class="settings-row-copy">',
+        '<span class="settings-row-title">Growth chart cache style</span>',
+        `<span class="settings-row-desc">${esc(activeChartStyleMeta.desc)}</span>`,
+        '</div>',
+        `<div class="budget-chip-row">${chartStyleButtons}</div>`,
         '</div>',
         '</div>',
         '</section>',
@@ -1511,6 +1545,11 @@
       const swarmBudget = btn.getAttribute('data-swarm-budget');
       if (swarmBudget) {
         void patchBudget({ swarmBudgetUsd: Number(swarmBudget) });
+        return;
+      }
+      const chartStyle = btn.getAttribute('data-chart-style');
+      if (chartStyle) {
+        void patchBudget({ chartCacheStyle: chartStyle }, 'Chart style saved');
       }
     }
 

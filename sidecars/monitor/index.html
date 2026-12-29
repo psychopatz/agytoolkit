@@ -246,18 +246,12 @@
         <section class="card chart-card">
           <div class="card-head">
             <span class="plain-label">How the chat grew</span>
-            <div class="chart-head-right">
-              <div id="chart-legend" class="legend-inline">
-                <span class="leg-item"><span class="swatch reused"></span>Reused</span>
-                <span class="leg-item"><span class="swatch fresh"></span>New</span>
-              </div>
-              <div id="chart-mode-toggle" class="chart-mode-toggle hidden" role="group" aria-label="Chart breakdown mode">
-                <button id="chart-mode-breakdown" class="chart-mode-btn is-active" type="button" data-chart-mode="breakdown" aria-pressed="true">Breakdown</button>
-                <button id="chart-mode-cache" class="chart-mode-btn" type="button" data-chart-mode="cache" aria-pressed="false">Cache</button>
-              </div>
+            <div id="chart-legend" class="legend-inline">
+              <span class="leg-item"><span class="swatch reused"></span>Reused</span>
+              <span class="leg-item"><span class="swatch fresh"></span>New</span>
             </div>
           </div>
-          <div class="chart-stage">
+          <div id="chart-stage" class="chart-stage">
             <div id="chart-y" class="chart-y" aria-hidden="true">
               <span id="chart-y-max">0</span>
               <span id="chart-y-mid">0</span>

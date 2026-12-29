@@ -123,7 +123,6 @@
     let repliesOpen = false;
     let spikesOnly = false;
     let showAllSteps = false;
-    let chartMode = 'breakdown';
     let activeMainTab = 'context';
     let activeCategoryFilter = null;
     let hoveredSegKey = null;
@@ -1070,22 +1069,6 @@
       jumpToStep(Number(bar.dataset.turn));
     }
 
-    function onChartModeClick(e) {
-      const btn = toElement(e.target)?.closest?.('.chart-mode-btn[data-chart-mode]');
-      if (!btn) return;
-      const next = btn.dataset.chartMode === 'cache' ? 'cache' : 'breakdown';
-      if (next === chartMode) return;
-      chartMode = next;
-      const displaySnap = getDisplaySnap();
-      if (!displaySnap?.steps?.length) return;
-      reconcilingDom = true;
-      try {
-        renderChart(displaySnap.steps, displaySnap);
-      } finally {
-        reconcilingDom = false;
-      }
-    }
-
     function onSpikesToggleClick() {
       const displaySnap = getDisplaySnap();
       if (!displaySnap?.steps?.length) return;
@@ -1172,7 +1155,25 @@
         catSegs[key] = segEl;
       }
 
+      const freshOverlayEl = doc.createElement('div');
+      freshOverlayEl.className = 'bar-fresh-overlay';
+      freshOverlayEl.setAttribute('aria-hidden', 'true');
+      freshOverlayEl.style.display = 'none';
+      stackEl.appendChild(freshOverlayEl);
+
+      const cachedVeilEl = doc.createElement('div');
+      cachedVeilEl.className = 'bar-cached-veil';
+      cachedVeilEl.setAttribute('aria-hidden', 'true');
+      cachedVeilEl.style.display = 'none';
+      stackEl.appendChild(cachedVeilEl);
+
+      const cacheRailEl = doc.createElement('span');
+      cacheRailEl.className = 'bar-cache-rail';
+      cacheRailEl.setAttribute('aria-hidden', 'true');
+      cacheRailEl.style.display = 'none';
+
       col.appendChild(stackEl);
+      col.appendChild(cacheRailEl);
 
       barParts.set(col, {
         markersEl,
@@ -1182,11 +1183,20 @@
         reusedEl,
         freshEl,
         catSegs,
+        freshOverlayEl,
+        cachedVeilEl,
+        cacheRailEl,
       });
       return col;
     }
 
-    function updateBarNode(col, s, scaleMax, effectiveMode = 'cache') {
+    function resolveChartCacheStyle(snap) {
+      const raw = String(snap?.budget?.config?.chartCacheStyle || lastSnap?.budget?.config?.chartCacheStyle || '');
+      if (raw === 'minimal_rail' || raw === 'prefix_cut') return raw;
+      return 'frost_rail';
+    }
+
+    function updateBarNode(col, s, scaleMax, hasBreakdown = false, chartStyle = 'frost_rail') {
       const parts = barParts.get(col);
       const rawTotal = Number(s.totalContext);
       const safeTotal = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0;
@@ -1197,19 +1207,35 @@
       const reusedShare = safeTotal > 0 ? Math.min(100, Math.max(0, (safeCached / safeTotal) * 100)) : 0;
       const freshShare = 100 - reusedShare;
 
+      const hitNum = Number(s.cacheHitPct);
+      const safeHit = Number.isFinite(hitNum) ? hitNum : reusedShare;
+      const isColdMiss = Boolean(
+        hasBreakdown && safeHit < 30 && (s.turnNum > 1 || safeTotal >= 20_000)
+      );
+
       col.classList.toggle('compacted-bar', Boolean(s.compacted));
       col.classList.toggle('switch-bar', Boolean(s.modelSwitched));
+      col.classList.toggle('bar-cache-miss', isColdMiss);
       const catMatch = Boolean(activeCategoryFilter && (Number(s.categoryDeltas?.[activeCategoryFilter]) || 0) > 0);
       col.classList.toggle('bar-cat-match', catMatch);
       col.classList.toggle('bar-cat-dim', Boolean(activeCategoryFilter && !catMatch));
       const turnStr = String(s.turnNum);
       if (col.dataset.turn !== turnStr) col.dataset.turn = turnStr;
-      const hitNum = Number(s.cacheHitPct);
-      const safeHit = Number.isFinite(hitNum) ? hitNum : 0;
       const label = `Reply ${s.turnNum}: ${fmtExact(safeTotal)} tokens, ${safeHit}% reused`;
       if (col.getAttribute('aria-label') !== label) col.setAttribute('aria-label', label);
 
-      const { markersEl, compactedDot, switchDot, stackEl, reusedEl, freshEl, catSegs } = parts;
+      const {
+        markersEl,
+        compactedDot,
+        switchDot,
+        stackEl,
+        reusedEl,
+        freshEl,
+        catSegs,
+        freshOverlayEl,
+        cachedVeilEl,
+        cacheRailEl,
+      } = parts;
       if (s.compacted || s.modelSwitched) {
         if (markersEl.parentNode !== col) col.insertBefore(markersEl, stackEl);
         if (s.compacted) {
@@ -1230,7 +1256,7 @@
 
       stackEl.style.height = `${totalH.toFixed(2)}%`;
 
-      const bd = effectiveMode === 'breakdown' && s.categoryBreakdown && typeof s.categoryBreakdown === 'object'
+      const bd = hasBreakdown && s.categoryBreakdown && typeof s.categoryBreakdown === 'object'
         ? s.categoryBreakdown
         : null;
       let bdSum = 0;
@@ -1255,6 +1281,45 @@
             el.style.height = '0%';
           }
         }
+
+        // Apply selected unified cache encoding style
+        if (chartStyle === 'frost_rail') {
+          if (freshShare > 1) {
+            freshOverlayEl.style.display = '';
+            freshOverlayEl.style.height = `${Math.min(100, freshShare).toFixed(2)}%`;
+          } else {
+            freshOverlayEl.style.display = 'none';
+            freshOverlayEl.style.height = '0%';
+          }
+          cachedVeilEl.style.display = 'none';
+          cachedVeilEl.style.height = '0%';
+        } else if (chartStyle === 'prefix_cut') {
+          freshOverlayEl.style.display = 'none';
+          freshOverlayEl.style.height = '0%';
+          if (reusedShare > 1) {
+            cachedVeilEl.style.display = '';
+            cachedVeilEl.style.height = `${Math.min(100, reusedShare).toFixed(2)}%`;
+          } else {
+            cachedVeilEl.style.display = 'none';
+            cachedVeilEl.style.height = '0%';
+          }
+        } else {
+          // minimal_rail: solid bars with zero hatch/veil
+          freshOverlayEl.style.display = 'none';
+          freshOverlayEl.style.height = '0%';
+          cachedVeilEl.style.display = 'none';
+          cachedVeilEl.style.height = '0%';
+        }
+
+        const showRail = chartStyle === 'frost_rail' || chartStyle === 'minimal_rail';
+        if (showRail) {
+          const railTier = safeHit >= 70 ? 'is-hit' : safeHit >= 30 ? 'is-partial' : 'is-miss';
+          const railCls = `bar-cache-rail ${railTier}`;
+          if (cacheRailEl.className !== railCls) cacheRailEl.className = railCls;
+          cacheRailEl.style.display = '';
+        } else {
+          cacheRailEl.style.display = 'none';
+        }
       } else {
         reusedEl.style.display = '';
         freshEl.style.display = '';
@@ -1265,26 +1330,54 @@
           el.style.display = 'none';
           el.style.height = '0%';
         }
+        freshOverlayEl.style.display = 'none';
+        cachedVeilEl.style.display = 'none';
+        cacheRailEl.style.display = 'none';
       }
+    }
+
+    function renderChartLegend(legendEl, hasBreakdown, chartStyle) {
+      if (!legendEl) return;
+      let html;
+      if (!hasBreakdown) {
+        html =
+          '<span class="leg-item"><span class="swatch reused"></span>Reused</span>' +
+          '<span class="leg-item"><span class="swatch fresh"></span>New</span>';
+      } else if (chartStyle === 'minimal_rail') {
+        html =
+          '<span class="leg-item"><span class="swatch hit"></span>Hit</span>' +
+          '<span class="leg-item"><span class="swatch partial"></span>Partial</span>' +
+          '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
+      } else if (chartStyle === 'prefix_cut') {
+        html =
+          '<span class="leg-item"><span class="swatch prefix-cut"></span>Fresh top</span>' +
+          '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
+      } else {
+        html =
+          '<span class="leg-item"><span class="swatch fresh-hatch"></span>New</span>' +
+          '<span class="leg-item"><span class="swatch hit"></span>Hit</span>' +
+          '<span class="leg-item"><span class="swatch partial"></span>Partial</span>' +
+          '<span class="leg-item"><span class="swatch miss"></span>Miss</span>';
+      }
+      if (legendEl.innerHTML !== html) legendEl.innerHTML = html;
+      legendEl.classList.remove('hidden');
     }
 
     function renderChart(steps, snap = lastSnap) {
       const wrap = $('chart-wrap');
+      const stageEl = $('chart-stage');
       const yMaxEl = $('chart-y-max');
       const yMidEl = $('chart-y-mid');
       const xAxisEl = $('chart-axis-x');
-      const modeToggleEl = $('chart-mode-toggle');
       const legendEl = $('chart-legend');
-      const modeBreakdownBtn = $('chart-mode-breakdown');
-      const modeCacheBtn = $('chart-mode-cache');
       const chartSteps = Array.isArray(steps) ? steps.slice(-40) : [];
       if (!chartSteps.length) {
         reconcileChildren(wrap, [], (s) => String(s.turnNum), createBarNode, () => {});
         yMaxEl.textContent = '0';
         yMidEl.textContent = '0';
         xAxisEl.textContent = '';
-        modeToggleEl?.classList.add('hidden');
-        legendEl?.classList.remove('hidden');
+        stageEl?.classList.remove('has-cache-rail');
+        renderChartLegend(legendEl, false, 'frost_rail');
         chartGuides?.clearChartGuides?.(doc);
         return;
       }
@@ -1292,24 +1385,11 @@
       const hasBreakdown = chartSteps.some(
         (s) => s?.categoryBreakdown && typeof s.categoryBreakdown === 'object' && Object.keys(s.categoryBreakdown).length > 0
       );
-      const effectiveMode = hasBreakdown && chartMode === 'breakdown' ? 'breakdown' : 'cache';
-
-      if (modeToggleEl) {
-        modeToggleEl.classList.toggle('hidden', !hasBreakdown);
-      }
-      if (modeBreakdownBtn) {
-        const isBd = effectiveMode === 'breakdown';
-        modeBreakdownBtn.classList.toggle('is-active', isBd);
-        modeBreakdownBtn.setAttribute('aria-pressed', String(isBd));
-      }
-      if (modeCacheBtn) {
-        const isCa = effectiveMode === 'cache';
-        modeCacheBtn.classList.toggle('is-active', isCa);
-        modeCacheBtn.setAttribute('aria-pressed', String(isCa));
-      }
-      if (legendEl) {
-        legendEl.classList.toggle('hidden', effectiveMode === 'breakdown');
-      }
+      const chartStyle = resolveChartCacheStyle(snap);
+      const showRail = hasBreakdown && (chartStyle === 'frost_rail' || chartStyle === 'minimal_rail');
+      stageEl?.classList.toggle('has-cache-rail', showRail);
+      wrap?.setAttribute('data-chart-style', hasBreakdown ? chartStyle : 'legacy');
+      renderChartLegend(legendEl, hasBreakdown, chartStyle);
 
       const thresholds = chartGuides?.resolveGuideThresholds?.(snap) || null;
       const layout = chartGuides?.computeChartLayout?.(chartSteps, thresholds) || null;
@@ -1330,7 +1410,7 @@
         chartSteps,
         (s) => String(s.turnNum),
         createBarNode,
-        (node, s) => updateBarNode(node, s, scaleMax, effectiveMode)
+        (node, s) => updateBarNode(node, s, scaleMax, hasBreakdown, chartStyle)
       );
 
       const first = chartSteps[0].turnNum;
@@ -2078,7 +2158,6 @@
     const inspectBackBtnEl = $('inspect-back-btn');
     const stepsFilterChipEl = $('steps-filter-chip');
     const stepsSpikesBtnEl = $('steps-spikes-btn');
-    const chartModeToggleEl = $('chart-mode-toggle');
     const watchdogCancelBtnEl = $('watchdog-cancel-btn');
     const changeNoteActionsEl = $('change-note-actions');
     const chartWrapEl = $('chart-wrap');
@@ -2096,7 +2175,6 @@
     inspectBackBtnEl?.addEventListener('click', onInspectBackClick);
     stepsFilterChipEl?.addEventListener('click', onStepsFilterChipClick);
     stepsSpikesBtnEl?.addEventListener('click', onSpikesToggleClick);
-    chartModeToggleEl?.addEventListener('click', onChartModeClick);
     watchdogCancelBtnEl?.addEventListener('click', onWatchdogCancelClick);
     changeNoteActionsEl?.addEventListener('click', onChangeNoteActionsClick);
     tabBtnContextEl?.addEventListener('click', onTabBtnContextClick);
@@ -2152,7 +2230,6 @@
       inspectBackBtnEl?.removeEventListener('click', onInspectBackClick);
       stepsFilterChipEl?.removeEventListener('click', onStepsFilterChipClick);
       stepsSpikesBtnEl?.removeEventListener('click', onSpikesToggleClick);
-      chartModeToggleEl?.removeEventListener('click', onChartModeClick);
       watchdogCancelBtnEl?.removeEventListener('click', onWatchdogCancelClick);
       changeNoteActionsEl?.removeEventListener('click', onChangeNoteActionsClick);
       tabBtnContextEl?.removeEventListener('click', onTabBtnContextClick);

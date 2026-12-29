@@ -61,6 +61,7 @@ export const MIN_STALL_THRESHOLD_SEC = 45;
 export const MAX_STALL_THRESHOLD_SEC = 900;
 export const MIN_SWARM_BUDGET_USD = 2;
 export const MAX_SWARM_BUDGET_USD = 200;
+export const CHART_CACHE_STYLES = Object.freeze(['frost_rail', 'minimal_rail', 'prefix_cut']);
 export const CACHE_KEEP_ALIVE_PREFIX = '[Context Monitor Cache Keep-Alive]';
 export const SHORT_KEEP_ALIVE_PREFIX = '[ka]';
 export const DEFAULT_KEEP_ALIVE_PROMPT =
@@ -115,6 +116,7 @@ export const DEFAULT_BUDGET_CONFIG = Object.freeze({
   swarmBudgetUsd: 15,
   quotaRunway: true,
   compactionRescue: true,
+  chartCacheStyle: 'frost_rail',
   warnSound: DEFAULT_LINUX_WARN_SOUND,
   capSound: DEFAULT_LINUX_CAP_SOUND,
   cacheMissSound: DEFAULT_CACHE_MISS_SOUND,
@@ -375,6 +377,9 @@ export function normalizeBudgetConfig(raw = {}, options = {}) {
       src.compactionRescue !== undefined
         ? Boolean(src.compactionRescue)
         : DEFAULT_BUDGET_CONFIG.compactionRescue,
+    chartCacheStyle: CHART_CACHE_STYLES.includes(String(src.chartCacheStyle || ''))
+      ? String(src.chartCacheStyle)
+      : DEFAULT_BUDGET_CONFIG.chartCacheStyle,
     warnSound,
     capSound,
     cacheMissSound,
@@ -444,6 +449,7 @@ export function getBudgetSignature(cfg) {
     cfg.swarmBudgetUsd ?? DEFAULT_BUDGET_CONFIG.swarmBudgetUsd,
     cfg.quotaRunway !== false ? 1 : 0,
     cfg.compactionRescue !== false ? 1 : 0,
+    cfg.chartCacheStyle || DEFAULT_BUDGET_CONFIG.chartCacheStyle,
   ].join(':');
 }
 

@@ -42,16 +42,21 @@ test('budget config persists and clamps bounds cleanly without blocking fields',
     assert.equal('enforceHardCap' in def, false);
 
     const saved = saveBudgetConfig(
-      { capTokens: 250_000, warnRatio: 0.75, soundEffects: false },
+      { capTokens: 250_000, warnRatio: 0.75, soundEffects: false, chartCacheStyle: 'prefix_cut' },
       { configPath: cfgPath, platform: 'linux' }
     );
     assert.equal(saved.capTokens, 250_000);
     assert.equal(saved.warnTokens, 187_500);
     assert.equal(saved.soundEffects, false);
+    assert.equal(saved.chartCacheStyle, 'prefix_cut');
 
     const reloaded = loadBudgetConfig({ configPath: cfgPath, platform: 'linux' });
     assert.equal(reloaded.capTokens, 250_000);
     assert.equal(reloaded.soundEffects, false);
+    assert.equal(reloaded.chartCacheStyle, 'prefix_cut');
+
+    const badStyle = saveBudgetConfig({ chartCacheStyle: 'invalid_mode' }, { configPath: cfgPath, platform: 'linux' });
+    assert.equal(badStyle.chartCacheStyle, 'frost_rail');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
