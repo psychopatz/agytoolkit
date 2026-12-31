@@ -117,8 +117,6 @@ function setupApp(options = {}) {
       if (el.id === 'fast-memory-trigger') return { left: 20, top: 200, width: 140, height: 22 };
       if (el.id === 'stat-media-wrap') return { left: 180, top: 300, width: 70, height: 16 };
       if (el.id === 'stat-helpers-wrap') return { left: 260, top: 300, width: 90, height: 16 };
-      if (el.id === 'guide-pill-heavy') return { left: 220, top: 390, width: 120, height: 18 };
-      if (el.id === 'guide-pill-compact') return { left: 210, top: 365, width: 130, height: 18 };
       if (el.id === 'guide-key-heavy') return { left: 20, top: 495, width: 130, height: 18 };
       if (el.id === 'guide-key-compact') return { left: 160, top: 495, width: 180, height: 18 };
       if (el.classList.contains('bar-col')) {
@@ -1263,9 +1261,8 @@ test('distinct guide IDs keep focus & tooltip steady across live polls, dismiss 
     const flicker = trackHiddenFlicker(tip);
     const keyHeavy = doc.getElementById('guide-key-heavy');
     const keyCompact = doc.getElementById('guide-key-compact');
-    const pillHeavy = doc.getElementById('guide-pill-heavy');
 
-    // Focus #guide-key-heavy during cold scan -> shares data-tt="guide-heavy" with #guide-pill-heavy
+    // Focus #guide-key-heavy during cold scan
     assert.equal(keyHeavy.classList.contains('hidden'), false);
     assert.equal(doc.getElementById('guide-line-heavy').classList.contains('hidden'), false);
     keyHeavy.focus();
@@ -1273,13 +1270,12 @@ test('distinct guide IDs keep focus & tooltip steady across live polls, dismiss 
     assert.equal(tip.classList.contains('hidden'), false);
     assert.ok(tip.innerHTML.includes('Starter default (360k)'));
 
-    // Scan finishes -> focus MUST stay on #guide-key-heavy (never jump up to #guide-pill-heavy)
+    // Scan finishes -> focus MUST stay on #guide-key-heavy without flicker
     mode = 'learned';
     flicker.reset();
     await clock.advanceTime(1200);
     assert.equal(flicker.hiddenAdds, 0);
     assert.equal(doc.activeElement, keyHeavy);
-    assert.notEqual(doc.activeElement, pillHeavy);
     assert.equal(tip.classList.contains('hidden'), false);
     assert.ok(tip.innerHTML.includes('75% of observed auto-compact'));
 
@@ -1295,15 +1291,16 @@ test('distinct guide IDs keep focus & tooltip steady across live polls, dismiss 
     assert.equal(tip.classList.contains('hidden'), true);
     assert.equal(doc.activeElement, doc.body);
 
-    // Also test pointer hover dismissal on #guide-pill-compact when learned -> unlearned occurs
+    // Also test pointer hover dismissal on #guide-key-compact when learned -> unlearned occurs
     mode = 'learned';
     await clock.advanceTime(1200);
-    const pillCompact = doc.getElementById('guide-pill-compact');
-    dispatchPointer(pillCompact, 'pointerover', { clientX: 250, clientY: 365 });
+    dispatchPointer(keyCompact, 'pointerover', { clientX: 180, clientY: 495 });
     assert.equal(tip.classList.contains('hidden'), false);
+    assert.equal(doc.getElementById('guide-line-compact').classList.contains('is-highlighted'), true);
     mode = 'unlearned';
     await clock.advanceTime(1200);
     assert.equal(tip.classList.contains('hidden'), true);
+    assert.equal(doc.getElementById('guide-line-compact').classList.contains('is-highlighted'), false);
 
     // Reconnecting keeps last valid bars & guide lines intact calmly
     mode = 'fail';
@@ -1633,18 +1630,16 @@ test('dom-harness event bubbling & drop-focus fidelity and CSS/HTML Phase 2 cont
     doc.removeEventListener('focusout', listener);
 
     // 3. Mutated DOM properties reconcile back to honest values on next render
-    const pillHeavy = doc.getElementById('guide-pill-heavy');
+    const heavyLine = doc.getElementById('guide-line-heavy');
     const keyHeavyText = doc.getElementById('guide-key-heavy-text');
-    pillHeavy.textContent = 'Stale Mutated Text';
-    pillHeavy.style.top = '99px';
+    heavyLine.style.bottom = '99%';
     keyHeavyText.textContent = 'Wrong Label';
     app.render(makeSnapshot({
       contextWindow: 1_000_000,
       steps: [makeStep(1, { totalContext: 260_000 })],
       compactionGuide: { observedCompactTokens: 320_000, sampleCount: 3, heavyAt: 240_000, heavyBasis: 'learned', scanState: 'ready' },
     }));
-    assert.equal(pillHeavy.textContent, 'Getting heavy · 240k');
-    assert.equal(pillHeavy.style.top, 'auto');
+    assert.equal(heavyLine.style.bottom, '60.0%');
     assert.equal(keyHeavyText.textContent, 'Getting heavy: 240k');
 
     // 4. Mutated #stat-helpers-wrap (+ suffix toggle), .bar-markers, #chart-axis-x, .step-row, and .step-signals recover in place

@@ -98,8 +98,6 @@ function setupGuides(options = {}) {
         const rows = (el.innerHTML.match(/tt-row|tt-note/g) || []).length;
         return { left: 0, top: 0, width: 220, height: 50 + rows * 18 };
       }
-      if (el.id === 'guide-pill-heavy') return { left: 220, top: 390, width: 120, height: 18 };
-      if (el.id === 'guide-pill-compact') return { left: 210, top: 365, width: 130, height: 18 };
       if (el.id === 'guide-key-heavy') return { left: 20, top: 495, width: 130, height: 18 };
       if (el.id === 'guide-key-compact') return { left: 160, top: 495, width: 180, height: 18 };
       return { left: 20, top: 20, width: 60, height: 20 };
@@ -228,7 +226,8 @@ test('chart-guides enforces C3 sampleCount >= 1 and starter-basis guards across 
     );
     assert.equal(dom.document.getElementById('guide-line-compact').classList.contains('hidden'), true);
     assert.equal(dom.document.getElementById('guide-key-compact').classList.contains('hidden'), true);
-    assert.equal(dom.document.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 140k');
+    assert.equal(dom.document.getElementById('guide-pill-heavy'), null);
+    assert.equal(dom.document.getElementById('guide-pill-compact'), null);
     assert.equal(dom.document.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 140k');
 
     // 2-arg renderChartGuides(doc, layout) without thresholds preserves learned sampleCount/compactAt from computeChartLayout
@@ -247,7 +246,6 @@ test('chart-guides enforces C3 sampleCount >= 1 and starter-basis guards across 
     );
     chartGuides.renderChartGuides(dom.document, learnedLayout);
     assert.equal(dom.document.getElementById('guide-line-compact').classList.contains('hidden'), false);
-    assert.equal(dom.document.getElementById('guide-pill-compact').textContent, 'Auto-compact · ~320k');
     assert.equal(dom.document.getElementById('guide-key-compact').classList.contains('hidden'), false);
     assert.equal(dom.document.getElementById('guide-key-compact-text').textContent, 'Auto-compact (observed): ~320k');
 
@@ -337,89 +335,125 @@ test('chart-guides enforces C3 sampleCount >= 1 and starter-basis guards across 
   }
 });
 
-test('chart-guides >= 81.5% pill flip and Math.abs gap clamping guarantee zero [0, 118]px clipping across 6%..94% with zero exemptions', () => {
+test('chart-guides clamps guide line percentages to 6%..94% and highlights matching line on legend hover/focus', () => {
   const { app, chartGuides, dom } = setupGuides();
-  const PLOT_H = 118;
-  const PILL_H = 18;
-
-  function pillBoxPx(linePct, pillEl) {
-    const lineFromTop = PLOT_H * (1 - linePct / 100);
-    if (pillEl.style.top !== 'auto') {
-      const topOffset = Number.parseFloat(pillEl.style.top);
-      const top = lineFromTop + topOffset;
-      return { top, bottom: top + PILL_H };
-    }
-    const bottomOffset = Number.parseFloat(pillEl.style.bottom);
-    const bottom = lineFromTop - bottomOffset;
-    return { top: bottom - PILL_H, bottom };
-  }
-
-  function assertSafeGeometry(compactAt, heavyAt, maxBar, label) {
-    const thresholds = {
-      compactAt,
-      sampleCount: 3,
-      heavyAt,
-      heavyBasis: 'learned',
-      scanState: 'ready',
-      contextWindow: 1_000_000,
-    };
-    const layout = chartGuides.computeChartLayout([makeStep(1, { totalContext: maxBar })], thresholds);
-    chartGuides.renderChartGuides(dom.document, layout, thresholds);
-    const heavyPill = dom.document.getElementById('guide-pill-heavy');
-    const compactPill = dom.document.getElementById('guide-pill-compact');
-    const hb = pillBoxPx(layout.heavyPct, heavyPill);
-    const cb = pillBoxPx(layout.compactPct, compactPill);
-
-    assert.ok(hb.top >= 0 && hb.bottom <= PLOT_H, `${label} heavy pill out of bounds: [${hb.top}, ${hb.bottom}]`);
-    assert.ok(cb.top >= 0 && cb.bottom <= PLOT_H, `${label} compact pill out of bounds: [${cb.top}, ${cb.bottom}]`);
-    const nonOverlapping = hb.bottom <= cb.top || cb.bottom <= hb.top;
-    assert.ok(nonOverlapping, `${label} pills overlap: heavy=[${hb.top}, ${hb.bottom}] compact=[${cb.top}, ${cb.bottom}]`);
-    return { layout, hb, cb };
-  }
 
   try {
-    // 1. 84.8% single-chat scenario (~212k on 250k scale) flips downward cleanly
-    const singleChat = assertSafeGeometry(212_000, 159_000, 175_000, 'singleChat84_8');
-    assert.equal(singleChat.layout.scaleMax, 250_000);
-    assert.equal(singleChat.layout.compactPct, 84.8);
-    assert.equal(singleChat.layout.compactFlipDown, true);
-    assert.equal(singleChat.layout.heavyFlipDown, true);
+    const doc = dom.document;
+    const heavyLine = doc.getElementById('guide-line-heavy');
+    const compactLine = doc.getElementById('guide-line-compact');
+    const keyHeavy = doc.getElementById('guide-key-heavy');
+    const keyCompact = doc.getElementById('guide-key-compact');
 
-    // 2. Boundary checks at 81.5% and 85.9%
-    const edge815 = assertSafeGeometry(81_500, 61_125, 89_000, 'edge81_5');
-    assert.equal(edge815.layout.compactFlipDown, true);
-    const edge859 = assertSafeGeometry(85_900, 64_425, 89_000, 'edge85_9');
-    assert.equal(edge859.layout.compactFlipDown, true);
+    // 1. 84.8% single-chat scenario (~212k on 250k scale)
+    const singleChat = chartGuides.computeChartLayout(
+      [makeStep(1, { totalContext: 175_000 })],
+      { compactAt: 212_000, sampleCount: 3, heavyAt: 159_000, heavyBasis: 'learned', contextWindow: 1_000_000 }
+    );
+    assert.equal(singleChat.scaleMax, 250_000);
+    assert.equal(singleChat.compactPct, 84.8);
+    assert.equal(singleChat.heavyPct, 63.6);
 
-    // 3. topEdgeLayout: compactPct = 89%, heavyPct = 66.75% -> both flip down without opposing overlap
-    const topEdge = assertSafeGeometry(89_000, 66_750, 89_000, 'topEdgeLayout');
-    assert.equal(topEdge.layout.compactFlipDown, true);
-    assert.equal(topEdge.layout.heavyFlipDown, true);
+    // 2. Low clamp: very small thresholds clamp at 6%
+    const lowClamp = chartGuides.computeChartLayout(
+      [makeStep(1, { totalContext: 500_000 })],
+      { compactAt: 3_000, sampleCount: 3, heavyAt: 2_250, heavyBasis: 'learned', contextWindow: 1_000_000 }
+    );
+    assert.equal(lowClamp.heavyPct, 6);
+    assert.equal(lowClamp.compactPct, 6);
 
-    // 4. Tight top-edge pair: compactPct = 89%, heavyPct = 80% -> heavyTopPx adds clearance (14px)
-    const tightTop = assertSafeGeometry(89_000, 80_000, 89_000, 'tightTopEdge');
-    assert.equal(tightTop.layout.heavyTopPx, 14);
-    assert.equal(dom.document.getElementById('guide-pill-heavy').style.top, '14px');
-
-    // 5. lowClampLayout: both clamp to 6% -> heavy stays above (bottom: 4px), compact rises to bottom: 25px
-    const lowClamp = assertSafeGeometry(3_000, 2_250, 500_000, 'lowClampLayout');
-    assert.equal(lowClamp.layout.heavyPct, 6);
-    assert.equal(lowClamp.layout.compactPct, 6);
-    assert.equal(lowClamp.layout.compactBottomPx, 25);
-
-    // 6. Exhaustive synthetic grid across 6%..94% with ZERO exemptions
+    // 3. Exhaustive clamp check stays within [6, 94]
     for (let compact = 6_000; compact <= 94_000; compact += 4_000) {
-      for (const heavy of [Math.round(compact * 0.75), Math.max(6_000, compact - 8_000), compact]) {
-        assertSafeGeometry(compact, heavy, 89_000, `grid(${compact}, ${heavy})`);
-      }
+      const heavy = Math.round(compact * 0.75);
+      const layout = chartGuides.computeChartLayout(
+        [makeStep(1, { totalContext: 89_000 })],
+        { compactAt: compact, sampleCount: 3, heavyAt: heavy, heavyBasis: 'learned', contextWindow: 1_000_000 }
+      );
+      assert.ok(layout.heavyPct >= 6 && layout.heavyPct <= 94);
+      assert.ok(layout.compactPct >= 6 && layout.compactPct <= 94);
     }
 
-    // 7. Synthetic inverted pair (heavy > compact) produces non-negative offsets via Math.abs
-    const inverted = chartGuides.computeChartLayout(
-      [makeStep(1, { totalContext: 89_000 })],
-      { compactAt: 82_000, sampleCount: 3, heavyAt: 86_000, heavyBasis: 'learned', contextWindow: 1_000_000 }
-    );
-    assert.ok(inverted.heavyTopPx >= 3);
+    // 4. Hovering/focusing legend keys highlights the matching guide line and dims the other
+    app.render(makeSnapshot({
+      contextWindow: 1_000_000,
+      steps: [makeStep(1, { totalContext: 260_000 })],
+      compactionGuide: {
+        observedCompactTokens: 320_000,
+        sampleCount: 3,
+        heavyAt: 240_000,
+        heavyBasis: 'learned',
+        scanState: 'ready',
+      },
+    }));
+
+    dispatchPointer(keyHeavy, 'pointerover', { clientX: 40, clientY: 495 });
+    assert.equal(heavyLine.classList.contains('is-highlighted'), true);
+    assert.equal(heavyLine.classList.contains('is-dimmed'), false);
+    assert.equal(compactLine.classList.contains('is-dimmed'), true);
+    assert.equal(compactLine.classList.contains('is-highlighted'), false);
+
+    dispatchPointer(keyCompact, 'pointerover', { clientX: 180, clientY: 495 });
+    assert.equal(compactLine.classList.contains('is-highlighted'), true);
+    assert.equal(heavyLine.classList.contains('is-dimmed'), true);
+
+    dispatchPointer(keyCompact, 'pointerout', { relatedTarget: doc.body });
+    assert.equal(heavyLine.classList.contains('is-highlighted'), false);
+    assert.equal(heavyLine.classList.contains('is-dimmed'), false);
+    assert.equal(compactLine.classList.contains('is-highlighted'), false);
+    assert.equal(compactLine.classList.contains('is-dimmed'), false);
+
+    keyHeavy.focus();
+    assert.equal(heavyLine.classList.contains('is-highlighted'), true);
+    assert.equal(compactLine.classList.contains('is-dimmed'), true);
+    keyHeavy.blur();
+    assert.equal(heavyLine.classList.contains('is-highlighted'), false);
+    assert.equal(compactLine.classList.contains('is-dimmed'), false);
+
+    // 5. Threshold reached pulsing: heavy pulses at [heavyAt, compactAt), compact pulses at >= compactAt,
+    //    and neither pulses after compaction drops the latest bar back below heavyAt
+    assert.equal(heavyLine.classList.contains('is-reached'), true);
+    assert.equal(keyHeavy.classList.contains('is-reached'), true);
+    assert.equal(compactLine.classList.contains('is-reached'), false);
+    assert.equal(keyCompact.classList.contains('is-reached'), false);
+
+    app.render(makeSnapshot({
+      contextWindow: 1_000_000,
+      steps: [
+        makeStep(1, { totalContext: 260_000 }),
+        makeStep(2, { totalContext: 325_000 }),
+      ],
+      compactionGuide: {
+        observedCompactTokens: 320_000,
+        sampleCount: 3,
+        heavyAt: 240_000,
+        heavyBasis: 'learned',
+        scanState: 'ready',
+      },
+    }));
+    assert.equal(heavyLine.classList.contains('is-reached'), false);
+    assert.equal(keyHeavy.classList.contains('is-reached'), false);
+    assert.equal(compactLine.classList.contains('is-reached'), true);
+    assert.equal(keyCompact.classList.contains('is-reached'), true);
+
+    // Post-compaction drop clears .is-reached even though earlier peak bar remains in 40-bar window
+    app.render(makeSnapshot({
+      contextWindow: 1_000_000,
+      steps: [
+        makeStep(1, { totalContext: 325_000 }),
+        makeStep(2, { totalContext: 82_000, compacted: true, delta: -243_000 }),
+      ],
+      compactionGuide: {
+        observedCompactTokens: 320_000,
+        sampleCount: 3,
+        heavyAt: 240_000,
+        heavyBasis: 'learned',
+        scanState: 'ready',
+      },
+    }));
+    assert.equal(heavyLine.classList.contains('is-reached'), false);
+    assert.equal(keyHeavy.classList.contains('is-reached'), false);
+    assert.equal(compactLine.classList.contains('is-reached'), false);
+    assert.equal(keyCompact.classList.contains('is-reached'), false);
   } finally {
     app.destroy();
   }
@@ -431,9 +465,7 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
     const doc = dom.document;
     const tip = doc.getElementById('cm-tooltip');
     const heavyLine = doc.getElementById('guide-line-heavy');
-    const heavyPill = doc.getElementById('guide-pill-heavy');
     const compactLine = doc.getElementById('guide-line-compact');
-    const compactPill = doc.getElementById('guide-pill-compact');
     const keyHeavy = doc.getElementById('guide-key-heavy');
     const keyHeavyText = doc.getElementById('guide-key-heavy-text');
     const keyCompact = doc.getElementById('guide-key-compact');
@@ -493,21 +525,19 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
     assert.equal(doc.getElementById('chart-y-max').textContent, '400k');
     assert.equal(heavyLine.classList.contains('hidden'), false);
     assert.equal(heavyLine.style.bottom, '60.0%');
-    assert.equal(heavyPill.textContent, 'Getting heavy · 240k');
+    assert.equal(keyHeavyText.textContent, 'Getting heavy: 240k');
     assert.equal(compactLine.classList.contains('hidden'), false);
     assert.equal(compactLine.style.bottom, '80.0%');
-    assert.equal(compactPill.textContent, 'Auto-compact · ~320k');
-    assert.equal(
-      advice.textContent,
-      'Getting heavy · good time for Instant Handoff (same task) or a fresh chat (new topic).'
-    );
+    assert.equal(keyCompactText.textContent, 'Auto-compact (observed): ~320k');
+    assert.equal(advice.classList.contains('hidden'), true);
+    assert.equal(advice.textContent, '');
 
-    dispatchPointer(heavyPill, 'pointerover', { clientX: 240, clientY: 390 });
+    dispatchPointer(keyHeavy, 'pointerover', { clientX: 40, clientY: 495 });
     assert.equal(tip.classList.contains('hidden'), false);
     assert.ok(tip.innerHTML.includes('<span>Getting heavy</span><span>240k</span>'));
     assert.ok(tip.innerHTML.includes('75% of observed auto-compact'));
 
-    dispatchPointer(compactPill, 'pointerover', { clientX: 240, clientY: 365 });
+    dispatchPointer(keyCompact, 'pointerover', { clientX: 180, clientY: 495 });
     assert.ok(tip.innerHTML.includes('<span>Auto-compact (observed)</span><span>~320k</span>'));
     assert.ok(tip.innerHTML.includes('Median of 3 chats'));
 
@@ -523,7 +553,7 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
         scanState: 'ready',
       },
     }));
-    assert.equal(heavyPill.textContent, 'Getting heavy · 140k');
+    assert.equal(keyHeavyText.textContent, 'Getting heavy: 140k');
     assert.equal(compactLine.classList.contains('hidden'), true);
     assert.equal(keyCompact.classList.contains('hidden'), true);
     assert.equal(unlearnedSpan.textContent, 'No observed auto-compact yet on this model');
@@ -545,7 +575,7 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
         scanState: 'ready',
       },
     }));
-    dispatchPointer(compactPill, 'pointerover', { clientX: 240, clientY: 365 });
+    dispatchPointer(keyCompact, 'pointerover', { clientX: 180, clientY: 495 });
     assert.ok(tip.innerHTML.includes('1 observed chat'));
 
     app.render(makeSnapshot({
@@ -574,7 +604,8 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
       },
     }));
     assert.equal(doc.getElementById('chart-y-max').textContent, '600k');
-    assert.equal(heavyPill.style.top, '3px');
+    assert.equal(heavyLine.style.bottom, '40.0%');
+    assert.equal(compactLine.style.bottom, '53.3%');
 
     // Scenario 6: Post-compact drop retains guides in 40-bar window
     app.render(makeSnapshot({
@@ -625,7 +656,7 @@ test('chart renders all 7 scenarios with plain-English How the chat grew labels 
   }
 });
 
-test('chart CSS/HTML contracts: script load order, .guide-pill ellipsis, .guide-key left-align, and z-index layers', () => {
+test('chart CSS/HTML contracts: script load order, .guide-line highlight/dim, .guide-key left-align, and z-index layers', () => {
   const css = readFileSync(join(MONITOR_DIR, 'styles.css'), 'utf8');
   const html = readFileSync(join(MONITOR_DIR, 'index.html'), 'utf8');
 
@@ -634,12 +665,15 @@ test('chart CSS/HTML contracts: script load order, .guide-pill ellipsis, .guide-
   assert.match(css, /\.chart-wrap\s*\{[^}]*z-index:\s*1/);
   assert.match(css, /\.bar-markers\s*\{[^}]*z-index:\s*2/);
   assert.match(css, /\.chart-guides\s*\{[^}]*z-index:\s*3[^}]*pointer-events:\s*none/);
-  assert.match(css, /\.guide-pill\s*\{[^}]*max-width:\s*calc\(100% - 4px\)[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/);
-  assert.match(css, /\.guide-pill\s*\{[^}]*display:\s*block/);
-  assert.match(css, /\.guide-pill\s*\{[^}]*pointer-events:\s*auto/);
+  assert.match(css, /\.guide-line\.is-highlighted\s+svg\s+line\s*\{[^}]*stroke-width:\s*2\.5/);
+  assert.match(css, /\.guide-line\.is-dimmed\s*\{[^}]*opacity:\s*0\.28/);
+  assert.match(css, /#guide-line-heavy\.is-reached:not\(\.is-highlighted\):not\(\.is-dimmed\)\s*\{[^}]*guide-line-pulse-heavy/);
+  assert.match(css, /#guide-key-heavy\.is-reached\s*\{[^}]*guide-key-pulse-heavy/);
+  assert.match(css, /#guide-key-compact\.is-reached\s*\{[^}]*guide-key-pulse-compact/);
   assert.match(css, /\.guide-key\s*\{[^}]*text-align:\s*left/);
-  assert.match(css, /\.guide-pill:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--cm-focus-ring\)/);
   assert.match(css, /\.guide-key:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--cm-focus-ring\)/);
+  assert.equal(html.includes('guide-pill-heavy'), false);
+  assert.equal(html.includes('guide-pill-compact'), false);
 
   const utilsIdx = html.indexOf('/ui-utils.js?v={{VERSION}}');
   const cgIdx = html.indexOf('/chart-guides.js?v={{VERSION}}');

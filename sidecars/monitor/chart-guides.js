@@ -120,6 +120,11 @@
           1
         )
       : 1;
+    const rawLatest = chartSteps.length > 0 ? Number(chartSteps[chartSteps.length - 1]?.totalContext) : 0;
+    const latestContext = Number.isFinite(rawLatest) && rawLatest > 0 ? rawLatest : 0;
+    const compactReached = compactAt != null && latestContext >= compactAt;
+    const heavyReached = !compactReached && latestContext >= heavyAt;
+    const reachedGuide = compactReached ? 'compact' : heavyReached ? 'heavy' : null;
     const includeGuides = maxBar >= heavyAt * REVEAL_RATIO;
     const rawMax = includeGuides
       ? Math.max(maxBar, compactAt ?? 0, heavyAt) * HEADROOM_FACTOR
@@ -129,29 +134,13 @@
     const heavyPct = includeGuides ? clampPct(heavyAt) : null;
     const compactPct = includeGuides && compactAt != null ? clampPct(compactAt) : null;
 
-    const gap = compactPct != null && heavyPct != null ? Math.abs(compactPct - heavyPct) : 0;
-    const compactFlipDown = compactPct != null && compactPct >= 81.5;
-    const heavyNeedsDown =
-      heavyPct != null &&
-      (heavyPct >= 81.5 ||
-        (compactPct != null &&
-          (compactFlipDown ? gap < 38 : gap < 16)));
-    const heavyFlipDown = heavyNeedsDown && heavyPct >= 18;
-    const heavyTopPx = heavyFlipDown
-      ? compactFlipDown && compactPct != null
-        ? Math.max(3, Math.ceil(24 - gap * 1.18))
-        : 3
-      : null;
-    const compactBottomPx =
-      compactPct != null && !compactFlipDown
-        ? !heavyFlipDown && heavyPct != null && gap < 16
-          ? Math.max(4, Math.ceil(25 - gap * 1.18))
-          : 4
-        : null;
-
     return {
       chartSteps,
       maxBar,
+      latestContext,
+      heavyReached,
+      compactReached,
+      reachedGuide,
       includeGuides,
       scaleMax,
       heavyAt,
@@ -162,10 +151,6 @@
       contextWindow: resolved.contextWindow,
       heavyPct,
       compactPct,
-      heavyFlipDown,
-      compactFlipDown,
-      heavyTopPx,
-      compactBottomPx,
     };
   }
 
@@ -189,9 +174,7 @@
       : resolveGuideThresholds(layout);
 
     const heavyLine = $('guide-line-heavy');
-    const heavyPill = $('guide-pill-heavy');
     const compactLine = $('guide-line-compact');
-    const compactPill = $('guide-pill-compact');
     const keyHeavy = $('guide-key-heavy');
     const keyHeavyText = $('guide-key-heavy-text');
     const keyCompact = $('guide-key-compact');
@@ -204,57 +187,64 @@
     const compactAt = isLearned ? resolved.compactAt : null;
     const heavyLabel = fmtGuideTokens(heavyAt);
     const compactLabel = compactAt != null ? fmtGuideTokens(compactAt) : '';
+    const latestContext = Number.isFinite(Number(layout?.latestContext)) ? Number(layout.latestContext) : 0;
+    const compactReached = compactAt != null && (layout?.compactReached === true || latestContext >= compactAt);
+    const heavyReached = !compactReached && (layout?.heavyReached === true || latestContext >= heavyAt);
 
     if (layout?.includeGuides && layout.heavyPct != null) {
       if (heavyLine) {
         setStyleIfChanged(heavyLine, 'bottom', `${layout.heavyPct.toFixed(1)}%`);
         heavyLine.classList.remove('hidden');
-      }
-      if (heavyPill) {
-        setTextIfChanged(heavyPill, `Getting heavy · ${heavyLabel}`);
-        setAttrIfChanged(heavyPill, 'aria-label', `Getting heavy guide at ${heavyLabel} tokens`);
-        setStyleIfChanged(heavyPill, 'top', layout.heavyFlipDown ? `${layout.heavyTopPx ?? 3}px` : 'auto');
-        setStyleIfChanged(heavyPill, 'bottom', layout.heavyFlipDown ? 'auto' : '4px');
+        heavyLine.classList.toggle('is-reached', heavyReached);
       }
 
       if (layout.compactPct != null && compactAt != null) {
         if (compactLine) {
           setStyleIfChanged(compactLine, 'bottom', `${layout.compactPct.toFixed(1)}%`);
           compactLine.classList.remove('hidden');
-        }
-        if (compactPill) {
-          setTextIfChanged(compactPill, `Auto-compact · ~${compactLabel}`);
-          setAttrIfChanged(compactPill, 'aria-label', `Observed auto-compact guide around ${compactLabel} tokens`);
-          setStyleIfChanged(compactPill, 'top', layout.compactFlipDown ? '3px' : 'auto');
-          setStyleIfChanged(
-            compactPill,
-            'bottom',
-            layout.compactFlipDown ? 'auto' : `${layout.compactBottomPx ?? 4}px`
-          );
+          compactLine.classList.toggle('is-reached', compactReached);
         }
       } else {
         compactLine?.classList.add('hidden');
+        compactLine?.classList.remove('is-reached');
       }
     } else {
       heavyLine?.classList.add('hidden');
+      heavyLine?.classList.remove('is-reached');
       compactLine?.classList.add('hidden');
+      compactLine?.classList.remove('is-reached');
     }
 
     if (keyHeavy) {
       keyHeavy.classList.remove('hidden');
+      keyHeavy.classList.toggle('is-reached', heavyReached);
       setTextIfChanged(keyHeavyText, `Getting heavy: ${heavyLabel}`);
-      setAttrIfChanged(keyHeavy, 'aria-label', `Getting heavy threshold ${heavyLabel} tokens`);
+      setAttrIfChanged(
+        keyHeavy,
+        'aria-label',
+        heavyReached
+          ? `Getting heavy threshold ${heavyLabel} tokens reached`
+          : `Getting heavy threshold ${heavyLabel} tokens`
+      );
     }
 
     if (compactAt != null) {
       if (keyCompact) {
         setTextIfChanged(keyCompactText, `Auto-compact (observed): ~${compactLabel}`);
-        setAttrIfChanged(keyCompact, 'aria-label', `Auto-compact observed around ${compactLabel} tokens`);
+        setAttrIfChanged(
+          keyCompact,
+          'aria-label',
+          compactReached
+            ? `Auto-compact observed around ${compactLabel} tokens reached`
+            : `Auto-compact observed around ${compactLabel} tokens`
+        );
         keyCompact.classList.remove('hidden');
+        keyCompact.classList.toggle('is-reached', compactReached);
       }
       unlearnedSpan?.classList.add('hidden');
     } else {
       keyCompact?.classList.add('hidden');
+      keyCompact?.classList.remove('is-reached');
       if (unlearnedSpan) {
         const msg =
           resolved.scanState === 'scanning'
@@ -266,23 +256,36 @@
     }
 
     if (adviceEl) {
-      const adviceText = layout?.includeGuides
-        ? 'Getting heavy · good time for Instant Handoff (same task) or a fresh chat (new topic).'
-        : `Chart is zoomed to recent replies; guide lines appear as your chat approaches ${heavyLabel}.`;
-      setTextIfChanged(adviceEl, adviceText);
+      if (layout?.includeGuides) {
+        setTextIfChanged(adviceEl, '');
+        adviceEl.classList.add('hidden');
+      } else {
+        setTextIfChanged(
+          adviceEl,
+          `Chart is zoomed to recent replies; guide lines appear as your chat approaches ${heavyLabel}.`
+        );
+        adviceEl.classList.remove('hidden');
+      }
     }
   }
 
   function clearChartGuides(doc) {
     if (!doc) return;
     const $ = (id) => doc.getElementById(id);
-    $('guide-line-heavy')?.classList.add('hidden');
-    $('guide-line-compact')?.classList.add('hidden');
-    $('guide-key-heavy')?.classList.add('hidden');
-    $('guide-key-compact')?.classList.add('hidden');
+    const heavyLine = $('guide-line-heavy');
+    const compactLine = $('guide-line-compact');
+    const keyHeavy = $('guide-key-heavy');
+    const keyCompact = $('guide-key-compact');
+    heavyLine?.classList.add('hidden');
+    heavyLine?.classList.remove('is-highlighted', 'is-dimmed', 'is-reached');
+    compactLine?.classList.add('hidden');
+    compactLine?.classList.remove('is-highlighted', 'is-dimmed', 'is-reached');
+    keyHeavy?.classList.add('hidden');
+    keyHeavy?.classList.remove('is-reached');
+    keyCompact?.classList.add('hidden');
+    keyCompact?.classList.remove('is-reached');
     $('guide-key-unlearned')?.classList.add('hidden');
-    setTextIfChanged($('guide-pill-heavy'), '');
-    setTextIfChanged($('guide-pill-compact'), '');
+    $('chart-advice')?.classList.add('hidden');
     setTextIfChanged($('guide-key-heavy-text'), '');
     setTextIfChanged($('guide-key-compact-text'), '');
     setTextIfChanged($('guide-key-unlearned'), '');

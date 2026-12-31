@@ -127,6 +127,7 @@
     let activeCategoryFilter = null;
     let hoveredSegKey = null;
     let hoveredSwarmModel = null;
+    let hoveredGuideKey = null;
     let workerPickerOpen = false;
     let inspectedHelperId = null;
     let inspectedHelperSnap = null;
@@ -496,6 +497,7 @@
       const el = getTooltipEl();
       if (el) el.classList.add('hidden');
       activeTip = null;
+      setHoveredGuide(null);
     }
 
     function positionTooltip(clientX, clientY, anchorEl) {
@@ -655,6 +657,22 @@
       }
     }
 
+    function setHoveredGuide(guideKey) {
+      const next = guideKey === 'guide-heavy' || guideKey === 'guide-compact' ? guideKey : null;
+      if (next === hoveredGuideKey) return;
+      hoveredGuideKey = next;
+      const heavyLine = $('guide-line-heavy');
+      const compactLine = $('guide-line-compact');
+      if (heavyLine) {
+        heavyLine.classList.toggle('is-highlighted', next === 'guide-heavy');
+        heavyLine.classList.toggle('is-dimmed', next === 'guide-compact');
+      }
+      if (compactLine) {
+        compactLine.classList.toggle('is-highlighted', next === 'guide-compact');
+        compactLine.classList.toggle('is-dimmed', next === 'guide-heavy');
+      }
+    }
+
     function onPointerOver(e) {
       const eventEl = toElement(e.target);
       const stepRow = eventEl?.closest?.('.step-row[data-turn]');
@@ -669,6 +687,9 @@
 
       const swarmSeg = eventEl?.closest?.('.swarm-seg[data-model-key]');
       setHoveredSwarmModel(swarmSeg ? swarmSeg.dataset.modelKey : null);
+
+      const guideBtn = eventEl?.closest?.('.guide-key[data-tt]');
+      setHoveredGuide(guideBtn ? guideBtn.dataset.tt : null);
 
       const target = eventEl?.closest?.('[data-tt]');
       if (!target || updaterUi?.isOpen?.() || budgetUi?.isOpen?.() || cockpitUi?.isOpen?.()) {
@@ -717,6 +738,12 @@
         setHoveredSwarmModel(nextSwarm ? nextSwarm.dataset.modelKey : null);
       }
 
+      const outGuide = eventEl?.closest?.('.guide-key[data-tt]');
+      if (outGuide) {
+        const nextGuide = relatedEl?.closest?.('.guide-key[data-tt]');
+        setHoveredGuide(nextGuide ? nextGuide.dataset.tt : null);
+      }
+
       if (!activeTip || activeTip.trigger !== 'pointer') return;
       const related = relatedEl?.closest?.('[data-tt]');
       if (!related) hideTooltip();
@@ -730,6 +757,8 @@
       if (segBtn) setHoveredSegment(segBtn.dataset.segKey);
       const swarmSeg = eventEl?.closest?.('.swarm-seg[data-model-key]');
       if (swarmSeg) setHoveredSwarmModel(swarmSeg.dataset.modelKey);
+      const guideBtn = eventEl?.closest?.('.guide-key[data-tt]');
+      if (guideBtn) setHoveredGuide(guideBtn.dataset.tt);
       const target = eventEl?.closest?.('[data-tt]');
       if (!target) return;
       if (activeTip?.trigger === 'pointer' && activeTip.target === target) return;
@@ -749,6 +778,11 @@
       if (outSwarm) {
         const nextSwarm = relatedEl?.closest?.('.swarm-seg[data-model-key]');
         setHoveredSwarmModel(nextSwarm ? nextSwarm.dataset.modelKey : null);
+      }
+      const outGuide = eventEl?.closest?.('.guide-key[data-tt]');
+      if (outGuide) {
+        const nextGuide = relatedEl?.closest?.('.guide-key[data-tt]');
+        setHoveredGuide(nextGuide ? nextGuide.dataset.tt : null);
       }
       if (!activeTip || activeTip.trigger !== 'focus') return;
       if (eventEl?.closest?.('[data-tt]') !== activeTip.target) return;
@@ -822,6 +856,7 @@
       activeCategoryFilter = null;
       hoveredSegKey = null;
       hoveredSwarmModel = null;
+      setHoveredGuide(null);
       workerPickerOpen = false;
       inspectedHelperId = null;
       inspectedHelperSnap = null;

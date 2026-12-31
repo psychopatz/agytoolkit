@@ -2006,7 +2006,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .live-pill .dot,
   .update-pill .update-dot,
-  .update-pill.is-busy .update-dot {
+  .update-pill.is-busy .update-dot,
+  .guide-line.is-reached,
+  .guide-key.is-reached {
     animation: none;
   }
 
@@ -3203,6 +3205,7 @@ body {
   right: 0;
   height: 0;
   pointer-events: none;
+  transition: opacity 0.14s ease, filter 0.14s ease;
 }
 
 .guide-line svg {
@@ -3212,41 +3215,80 @@ body {
   overflow: visible;
 }
 
-.guide-pill {
-  appearance: none;
-  position: absolute;
-  right: 2px;
-  max-width: calc(100% - 4px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: auto;
-  display: block;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  font-family: var(--cm-font);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1.35;
-  white-space: nowrap;
-  cursor: help;
-  border: 1px solid transparent;
+.guide-line svg line {
+  transition: stroke-width 0.14s ease;
 }
 
-.guide-pill:focus-visible {
-  outline: 2px solid var(--cm-focus-ring);
-  outline-offset: 1px;
+.guide-line.is-reached svg line {
+  stroke-width: 2;
 }
 
-.guide-pill.heavy {
-  background: var(--cm-guide-heavy-bg);
-  color: var(--cm-guide-heavy-text);
-  border-color: var(--cm-guide-heavy-border);
+#guide-line-heavy.is-reached:not(.is-highlighted):not(.is-dimmed) {
+  animation: guide-line-pulse-heavy 2.2s ease-in-out infinite;
 }
 
-.guide-pill.compact {
-  background: var(--cm-guide-compact-bg);
-  color: var(--cm-guide-compact-text);
-  border-color: var(--cm-guide-compact);
+#guide-line-compact.is-reached:not(.is-highlighted):not(.is-dimmed) {
+  animation: guide-line-pulse-compact 1.6s ease-in-out infinite;
+}
+
+.guide-line.is-highlighted {
+  opacity: 1;
+}
+
+.guide-line.is-highlighted svg line {
+  stroke-width: 2.5;
+}
+
+#guide-line-heavy.is-highlighted {
+  filter: drop-shadow(0 0 3px var(--cm-guide-heavy));
+}
+
+#guide-line-compact.is-highlighted {
+  filter: drop-shadow(0 0 3px var(--cm-guide-compact));
+}
+
+.guide-line.is-dimmed {
+  opacity: 0.28;
+}
+
+@keyframes guide-line-pulse-heavy {
+  0%, 100% {
+    opacity: 0.68;
+    filter: drop-shadow(0 0 1px var(--cm-guide-heavy));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 5px var(--cm-guide-heavy));
+  }
+}
+
+@keyframes guide-line-pulse-compact {
+  0%, 100% {
+    opacity: 0.68;
+    filter: drop-shadow(0 0 1px var(--cm-guide-compact));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px var(--cm-guide-compact));
+  }
+}
+
+@keyframes guide-key-pulse-heavy {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.24);
+  }
+}
+
+@keyframes guide-key-pulse-compact {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 113, 108, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(251, 113, 108, 0.28);
+  }
 }
 
 .chart-guide-strip {
@@ -3263,7 +3305,7 @@ body {
 
 .guide-key {
   appearance: none;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   font-family: var(--cm-font);
   font-size: inherit;
@@ -3274,12 +3316,29 @@ body {
   gap: 5px;
   max-width: 100%;
   cursor: help;
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .guide-key:hover {
   background: var(--cm-surface-subtle);
+}
+
+#guide-key-heavy.is-reached {
+  background: var(--cm-guide-heavy-bg);
+  border-color: var(--cm-guide-heavy-border);
+  color: var(--cm-guide-heavy-text);
+  font-weight: 600;
+  animation: guide-key-pulse-heavy 2.2s ease-in-out infinite;
+}
+
+#guide-key-compact.is-reached {
+  background: var(--cm-guide-compact-bg);
+  border-color: var(--cm-guide-compact);
+  color: var(--cm-guide-compact-text);
+  font-weight: 600;
+  animation: guide-key-pulse-compact 1.6s ease-in-out infinite;
 }
 
 .guide-key:focus-visible {
@@ -3985,11 +4044,6 @@ body {
 
   .big-num {
     font-size: 20px;
-  }
-
-  .guide-pill {
-    font-size: 9.5px;
-    padding: 1px 5px;
   }
 
   .chart-guide-strip {

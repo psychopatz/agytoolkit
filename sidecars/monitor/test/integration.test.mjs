@@ -53,8 +53,7 @@ function createServiceHarness(svc, options = {}) {
         return { left: 0, top: 0, width: 220, height: 50 + rows * 18 };
       }
       if (el.id === 'guide-key-heavy') return { left: 16, top: 490, width: 140, height: 18 };
-      if (el.id === 'guide-pill-heavy') return { left: 200, top: 390, width: 130, height: 18 };
-      if (el.id === 'guide-pill-compact') return { left: 190, top: 365, width: 140, height: 18 };
+      if (el.id === 'guide-key-compact') return { left: 164, top: 490, width: 180, height: 18 };
       if (el.id === 'stat-helpers-wrap') return { left: 220, top: 300, width: 100, height: 16 };
       return { left: 20, top: 20, width: 60, height: 20 };
     },
@@ -179,7 +178,7 @@ test('integration: static routes, forwarded conversationId/etag, subagents: null
       assert.equal(doc.getElementById('dashboard').classList.contains('hidden'), false);
       assert.equal(doc.getElementById('stat-helpers-wrap').classList.contains('hidden'), true);
       assert.equal(doc.getElementById('guide-key-unlearned').textContent, 'Checking chat history…');
-      assert.equal(doc.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 358.4k');
+      assert.equal(doc.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 358.4k');
 
       // Focus #guide-key-heavy across startup scan completion
       const keyHeavy = doc.getElementById('guide-key-heavy');
@@ -194,8 +193,8 @@ test('integration: static routes, forwarded conversationId/etag, subagents: null
       assert.equal(forwardedRequests[1].conversationId, activeId);
       assert.ok(forwardedRequests[1].etag.length > 0);
       assert.equal(doc.activeElement, keyHeavy);
-      assert.equal(doc.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 240k');
-      assert.equal(doc.getElementById('guide-pill-compact').textContent, 'Auto-compact · ~320k');
+      assert.equal(doc.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 240k');
+      assert.equal(doc.getElementById('guide-key-compact-text').textContent, 'Auto-compact (observed): ~320k');
       assert.ok(tip.innerHTML.includes('75% of observed auto-compact'));
 
       // 3. Steady-state poll forwards new etag and receives unchanged: true (focus & tooltip stay open)
@@ -219,7 +218,7 @@ test('integration: static routes, forwarded conversationId/etag, subagents: null
         }) + '\n'
       );
       await clock.advanceTime(1200);
-      assert.equal(doc.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 140k');
+      assert.equal(doc.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 140k');
       assert.equal(doc.getElementById('guide-line-compact').classList.contains('hidden'), true);
       assert.equal(doc.getElementById('guide-key-unlearned').textContent, 'No observed auto-compact yet on this model');
 
@@ -236,9 +235,9 @@ test('integration: static routes, forwarded conversationId/etag, subagents: null
       );
       await clock.advanceTime(1200);
       assert.equal(doc.getElementById('guide-line-compact').classList.contains('hidden'), false);
-      assert.equal(doc.getElementById('guide-pill-compact').textContent, 'Auto-compact · ~172k');
-      assert.equal(doc.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 129k');
-      dispatchPointer(doc.getElementById('guide-pill-compact'), 'pointerover', { clientX: 220, clientY: 365 });
+      assert.equal(doc.getElementById('guide-key-compact-text').textContent, 'Auto-compact (observed): ~172k');
+      assert.equal(doc.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 129k');
+      dispatchPointer(doc.getElementById('guide-key-compact'), 'pointerover', { clientX: 180, clientY: 490 });
       assert.ok(tip.innerHTML.includes('1 observed chat'));
     } finally {
       app.destroy();
@@ -326,7 +325,7 @@ test('integration: all 16 functional Phase 3 states (17 EXPERIENCE.md rows) via 
           return { left: 0, top: 0, width: 220, height: 50 + rows * 18 };
         }
         if (el.id === 'fast-memory-trigger') return { left: 20, top: 200, width: 140, height: 22 };
-        if (el.id === 'guide-pill-compact') return { left: 190, top: 365, width: 140, height: 18 };
+        if (el.id === 'guide-key-compact') return { left: 164, top: 490, width: 180, height: 18 };
         return { left: 20, top: 20, width: 80, height: 20 };
       },
     });
@@ -400,13 +399,13 @@ test('integration: all 16 functional Phase 3 states (17 EXPERIENCE.md rows) via 
       assert.equal(doc.getElementById('empty-heading').textContent, 'Waiting for first reply');
       assert.equal(doc.getElementById('empty-state').classList.contains('is-error'), false);
 
-      // State 8 (1 chat) & State 10 (84.8% >= 81.5% downward pill flip)
+      // State 8 (1 chat) & State 10 (84.8% compact guide line without overlapping in-chart pills)
       dom.window.sidecar.conversationId = singleChatId;
       await clock.advanceTime(1200);
       assert.equal(banner.classList.contains('hidden'), false);
       assert.ok(doc.getElementById('heads-up-copy').textContent.includes('happened around ~212k on this model before.'));
-      assert.equal(doc.getElementById('guide-pill-compact').style.top, '3px');
-      assert.equal(doc.getElementById('guide-pill-compact').style.bottom, 'auto');
+      assert.equal(doc.getElementById('guide-line-compact').style.bottom, '84.8%');
+      assert.equal(doc.getElementById('guide-key-compact-text').textContent, 'Auto-compact (observed): ~212k');
 
       // State 5: First reply (Turn 1) -> First reply, #change-note hidden
       dom.window.sidecar.conversationId = mainChatId;
@@ -509,8 +508,8 @@ test('integration: all 16 functional Phase 3 states (17 EXPERIENCE.md rows) via 
       assert.equal(doc.getElementById('ctx-bar').className, 'bar-fill error');
       assert.equal(banner.classList.contains('hidden'), false);
 
-      // State 9 & State 13: Mid-chat switch from learned -> unlearned past starter heavyAt (148k > 140k) while inspecting #guide-pill-compact
-      dispatchPointer(doc.getElementById('guide-pill-compact'), 'pointerover', { clientX: 210, clientY: 365 });
+      // State 9 & State 13: Mid-chat switch from learned -> unlearned past starter heavyAt (148k > 140k) while inspecting #guide-key-compact
+      dispatchPointer(doc.getElementById('guide-key-compact'), 'pointerover', { clientX: 180, clientY: 490 });
       assert.equal(tip.classList.contains('hidden'), false);
       appendFileSync(mainPath, JSON.stringify({
         type: 'PLANNER_RESPONSE', model: 'claude-opus-4-new', input_tokens: 138_000, cache_read_tokens: 10_000, output_tokens: 90, created_at: '2026-12-01T10:36:30Z',
@@ -518,7 +517,7 @@ test('integration: all 16 functional Phase 3 states (17 EXPERIENCE.md rows) via 
       await clock.advanceTime(1200);
       assert.equal(banner.classList.contains('hidden'), true);
       assert.equal(doc.getElementById('guide-line-compact').classList.contains('hidden'), true);
-      assert.equal(doc.getElementById('guide-pill-heavy').textContent, 'Getting heavy · 140k');
+      assert.equal(doc.getElementById('guide-key-heavy-text').textContent, 'Getting heavy: 140k');
       assert.equal(doc.getElementById('change-note-title').textContent, 'Why it changed: Switched to Claude Opus 4 New');
       assert.equal(tip.classList.contains('hidden'), true);
       assert.ok(doc.getElementById('memory-status-pill').textContent.startsWith('Warm ·'));
